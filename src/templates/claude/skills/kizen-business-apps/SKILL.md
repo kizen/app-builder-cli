@@ -63,7 +63,8 @@ Every push and rollback stores the preview's base inside the preview's source on
 - A push from a folder with nothing recorded takes the preview's base by itself when the folder's files equal the preview's (`base.source: "preview"`); otherwise `base_required` offers "This folder continues your preview", which only the user may choose.
 - `conflict.reason: "base_replaced"` (a `publish_conflict`) means the version your preview was based on has been replaced on the business (the app was deleted and created again). Handle it like any `publish_conflict`: run `next[0].argv`, the merge dry run.
 - `conflict.reason: "base_unknown"` (a `publish_conflict`) means the preview's source doesn't say what it's based on. Run `next[0].argv`, a push dry run of this folder; with the user's go-ahead, its `applyArgv`, then publish again.
-- A preview pushed from this folder and published outside the CLI (in Kizen, say) is recognised: the folder's base becomes that Live version, with a notice; don't merge because of the old base.
+- A preview pushed from this folder and published outside the CLI (in Kizen, say) is recognised, with a notice: the folder's base becomes the release built from that push, which may be older than Live when others published since. When that release is Live, don't merge because of the old base. When it isn't, `versions` and `push` ask for a merge: merge. It brings in only what changed after that push.
+- If push, merge, rollback, publish or deleting the user's own preview fails with "Couldn't check whether the preview this folder pushed was published…" (the code is the failed read's, such as `network_error`), nothing was changed: run the same command once more; if it fails again, relay `message` to the user.
 
 ### Roll back and pull
 

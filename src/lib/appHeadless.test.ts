@@ -18,6 +18,7 @@ import {
   BUSINESS_APP_FORBIDDEN_HINT,
   UNVERIFIED_PREVIEW_BASE_WARNING,
   PROMOTED_PREVIEW_NOTICE,
+  PROMOTION_UNCONFIRMED_MESSAGE,
   RELEASE_UNCONFIRMED_WARNING,
   REPLACED_BASE_NOTICE,
   REPLACED_PREVIEW_WARNING,
@@ -27,6 +28,7 @@ import { createOAuthCommandDeps } from './commandCore.js';
 import {
   runAppMergeHeadless,
   runAppPublishHeadless,
+  runAppPreviewDeleteHeadless,
   runAppPullHeadless,
   runAppPushHeadless,
   runAppRollbackHeadless,
@@ -3602,7 +3604,8 @@ describe('agent contract: printed commands do what the run showed', () => {
     h.server.api.getPreview.mockImplementation((apiName, owner) => {
       reads += 1;
 
-      if (reads === 2) {
+      // Read 1 is the promoted-preview check, read 2 the plan.
+      if (reads === 3) {
         h.server.state.previews.set(
           USER,
           yourPreview({
@@ -4523,6 +4526,442 @@ describe('a preview pushed from here and published outside the CLI', () => {
       folderBaseSourcePackageId: pushed,
       previewRestoredFrom: '1',
     });
+  });
+
+  const supersededElsewhere = async (): Promise<{ h: Harness; pushed: string | undefined }> => {
+    const h = await promotedElsewhere();
+    const pushed = h.entry()?.previewSourcePackageId;
+
+    h.server.pushPreviewFrom(OTHER, { 'kizen.json': 'other' }, lineageOf('2', pushed));
+    await h.server.api.promotePreview(APP_API, OTHER);
+    expect(h.server.state.live).toBe('3');
+    expect(h.server.state.definitions.get('3')?.source_filesystem_package).not.toBe(pushed);
+    h.server.calls.length = 0;
+
+    return { h, pushed };
+  };
+
+  it('preview promoted outside the CLI and then superseded by another release still advances the folder base to the promoted version', async () => {
+    const { h, pushed } = await supersededElsewhere();
+
+    await rollback(h, '1', { yes: true });
+
+    expect(h.json()).toMatchObject({ ok: true, applied: true });
+    expect(h.stderr.join('')).toContain(PROMOTED_PREVIEW_NOTICE('2'));
+    expect(h.stderr.join('')).not.toContain(PROMOTED_PREVIEW_NOTICE('3'));
+    expect(h.entry()).toMatchObject({
+      folderBaseLiveVersion: '2',
+      folderBaseSourcePackageId: pushed,
+    });
+    expect(h.server.calls.slice(0, 4)).toStrictEqual([
+      'listApps',
+      'getVersion:3',
+      'getVersion:2',
+      `download:${String(pushed)}`,
+    ]);
+  });
+
+  it('a folder recorded before any release adopts its promoted preview even after a later release', async () => {
+    const server = makeServer({ live: null });
+    const h = makeHarness({ server, state: [stateEntry({ folderBaseLiveVersion: null })] });
+
+    await push(h, { yes: true });
+    expect(h.json()).toMatchObject({ ok: true, applied: true });
+
+    const pushed = h.entry()?.previewSourcePackageId;
+
+    await server.api.promotePreview(APP_API, USER);
+    server.pushPreviewFrom(OTHER, { 'kizen.json': 'other' }, lineageOf('1', pushed));
+    await server.api.promotePreview(APP_API, OTHER);
+    expect(server.state.live).toBe('2');
+    h.reset();
+    await rollback(h, '1', { yes: true });
+
+    expect(h.stderr.join('')).toContain(PROMOTED_PREVIEW_NOTICE('1'));
+    expect(h.entry()).toMatchObject({
+      folderBaseLiveVersion: '1',
+      folderBaseSourcePackageId: pushed,
+    });
+  });
+
+  it('releases from other previews only keep the recorded base', async () => {
+    const server = makeServer({ live: '1' });
+    const h = makeHarness({ server, state: [stateEntry({ folderBaseLiveVersion: '1' })] });
+
+    await push(h, { yes: true });
+    expect(h.json()).toMatchObject({ ok: true, applied: true });
+
+    const pushed = h.entry()?.previewSourcePackageId;
+
+    server.state.previews.delete(USER);
+
+    for (const files of [{ 'kizen.json': 'other 2' }, { 'kizen.json': 'other 3' }]) {
+      server.pushPreviewFrom(OTHER, files, lineageOf('1'));
+      await server.api.promotePreview(APP_API, OTHER);
+    }
+
+    expect(server.state.live).toBe('3');
+    server.calls.length = 0;
+    h.reset();
+    await push(h);
+
+    expect(h.json()).toMatchObject({
+      ok: true,
+      base: { version: '1', source: 'recorded', liveMoved: true },
+    });
+    expect(h.stderr.join('')).not.toContain('outside this command');
+    expect(server.calls.slice(0, 3)).toStrictEqual(['listApps', 'getVersion:3', 'getVersion:2']);
+    expect(server.calls).not.toContain(`download:${String(pushed)}`);
+    expect(h.entry()).toMatchObject({
+      folderBaseLiveVersion: '1',
+      folderBaseSourcePackageId: 'src-v1',
+      previewSourcePackageId: pushed,
+    });
+  });
+
+  it('preview still holding the pushed package skips the release scan', async () => {
+    const server = makeServer({ live: '1' });
+    const h = makeHarness({ server, state: [stateEntry({ folderBaseLiveVersion: '1' })] });
+
+    await push(h, { yes: true });
+
+    const pushed = h.entry()?.previewSourcePackageId;
+
+    for (const files of [{ 'kizen.json': 'other 2' }, { 'kizen.json': 'other 3' }]) {
+      server.pushPreviewFrom(OTHER, files, lineageOf('1'));
+      await server.api.promotePreview(APP_API, OTHER);
+    }
+
+    expect(server.state.live).toBe('3');
+    expect(server.state.previews.get(USER)?.def.source_filesystem_package).toBe(pushed);
+    server.calls.length = 0;
+    h.reset();
+    await versions(h);
+
+    expect(h.json()).toMatchObject({
+      ok: true,
+      base: { folder: { recorded: true, version: '1' }, liveMoved: true },
+    });
+    expect(server.calls.slice(0, 2)).toStrictEqual(['listApps', `getPreview:${USER}`]);
+    // v2 is neither the base nor Live, so only the release scan would read it.
+    expect(server.calls).not.toContain('getVersion:2');
+    expect(h.entry()).toMatchObject({ folderBaseLiveVersion: '1', previewSourcePackageId: pushed });
+  });
+
+  it("a release deleted mid-scan doesn't stop an older match", async () => {
+    const h = await promotedElsewhere();
+    const pushed = h.entry()?.previewSourcePackageId;
+
+    for (const name of ['other 3', 'other 4']) {
+      h.server.pushPreviewFrom(OTHER, { 'kizen.json': name }, lineageOf('2', pushed));
+      await h.server.api.promotePreview(APP_API, OTHER);
+    }
+
+    h.server.state.definitions.delete('3');
+    expect(h.server.state.live).toBe('4');
+    h.server.calls.length = 0;
+    await versions(h);
+
+    expect(h.json()).toMatchObject({
+      ok: true,
+      base: { folder: { recorded: true, version: '2' }, liveMoved: true },
+    });
+    expect(h.stderr.join('')).toContain(PROMOTED_PREVIEW_NOTICE('2'));
+    expect(h.server.calls.slice(0, 4)).toStrictEqual([
+      'listApps',
+      'getVersion:4',
+      'getVersion:3',
+      'getVersion:2',
+    ]);
+  });
+
+  it('Live missing from the version rows is still checked', async () => {
+    const h = await promotedElsewhere();
+
+    h.server.state.releases = h.server.state.releases.filter((release) => release.version !== '2');
+    expect(h.server.state.live).toBe('2');
+    h.server.calls.length = 0;
+    await versions(h);
+
+    expect(h.json()).toMatchObject({
+      ok: true,
+      base: { folder: { recorded: true, version: '2' }, liveMoved: false },
+    });
+    expect(h.stderr.join('')).toContain(PROMOTED_PREVIEW_NOTICE('2'));
+    expect(h.server.calls.slice(0, 2)).toStrictEqual(['listApps', 'getVersion:2']);
+  });
+
+  type ScanFailure = 'getVersion' | 'download';
+
+  const unavailable = (): KizenApiError =>
+    new KizenApiError('network_error', 'Kizen is unreachable.');
+
+  /** The next read of v2, or of a package, fails with a network error once. */
+  const failScanOnce = (server: FakeServer, kind: ScanFailure): void => {
+    if (kind === 'download') {
+      server.api.downloadFile.mockImplementationOnce(() => Promise.reject(unavailable()));
+
+      return;
+    }
+
+    const read = server.api.getVersion.getMockImplementation();
+    let failed = false;
+
+    server.api.getVersion.mockImplementation((apiName, version) => {
+      if (String(version) === '2' && !failed) {
+        failed = true;
+
+        return Promise.reject(unavailable());
+      }
+
+      return read === undefined ? Promise.reject(new Error('no fake')) : read(apiName, version);
+    });
+  };
+
+  it('push refuses when the scan is inconclusive and keeps previewSourcePackageId', async () => {
+    for (const kind of ['getVersion', 'download'] as const) {
+      const { h, pushed } = await supersededElsewhere();
+      const writes = h.store.writes;
+
+      failScanOnce(h.server, kind);
+      await push(h, { yes: true });
+
+      expect(h.exitCodes).toStrictEqual([1]);
+      expect(h.json()).toMatchObject({
+        ok: false,
+        code: 'network_error',
+        message: PROMOTION_UNCONFIRMED_MESSAGE('Kizen is unreachable.'),
+      });
+      expect(h.server.writes()).toStrictEqual([]);
+      expect(h.store.writes).toBe(writes);
+      expect(h.entry()).toMatchObject({
+        folderBaseLiveVersion: '1',
+        folderBaseSourcePackageId: 'src-v1',
+        previewSourcePackageId: pushed,
+      });
+
+      h.reset();
+      failScanOnce(h.server, kind);
+      await versions(h);
+
+      expect(h.json()).toMatchObject({
+        ok: true,
+        base: { folder: { recorded: true, version: '1' }, liveMoved: true },
+      });
+      expect(h.stderr.join('')).not.toContain('outside this command');
+    }
+  });
+
+  it("push refuses when the matched release's pushed package download is not found", async () => {
+    const { h, pushed } = await supersededElsewhere();
+    const writes = h.store.writes;
+
+    h.server.state.files.delete(String(pushed));
+    await push(h, { yes: true });
+
+    expect(h.exitCodes).toStrictEqual([1]);
+
+    const result = h.json();
+
+    expect(result).toMatchObject({ ok: false, code: 'not_found' });
+    expect(String(result.message)).toMatch(
+      /^Couldn't check whether the preview this folder pushed was published/,
+    );
+    expect(h.server.calls.slice(0, 4)).toStrictEqual([
+      'listApps',
+      'getVersion:3',
+      'getVersion:2',
+      `download:${String(pushed)}`,
+    ]);
+    expect(h.server.writes()).toStrictEqual([]);
+    expect(h.store.writes).toBe(writes);
+    expect(h.entry()).toMatchObject({
+      folderBaseLiveVersion: '1',
+      folderBaseSourcePackageId: 'src-v1',
+      previewSourcePackageId: pushed,
+    });
+  });
+
+  it('rollback, publish and deleting your preview refuse while the scan is inconclusive', async () => {
+    const commands: [string, (h: Harness) => Promise<void>][] = [
+      ['rollback', (h) => rollback(h, '1', { yes: true })],
+      ['publish', (h) => publish(h, { yes: true })],
+      [
+        'preview delete',
+        (h) => runAppPreviewDeleteHeadless({ json: true, ...API_KEY, yes: true }, h.deps),
+      ],
+    ];
+
+    for (const [name, run] of commands) {
+      const { h, pushed } = await supersededElsewhere();
+      const writes = h.store.writes;
+
+      failScanOnce(h.server, 'getVersion');
+      await run(h);
+
+      expect([name, h.json()]).toMatchObject([
+        name,
+        { ok: false, message: PROMOTION_UNCONFIRMED_MESSAGE('Kizen is unreachable.') },
+      ]);
+      expect(h.server.writes()).toStrictEqual([]);
+      expect(h.store.writes).toBe(writes);
+      expect(h.entry()).toMatchObject({
+        folderBaseLiveVersion: '1',
+        previewSourcePackageId: pushed,
+      });
+    }
+  });
+
+  describe('a folder whose publish was reverted by a later release', () => {
+    let tmp: string | undefined;
+
+    afterEach(async () => {
+      if (tmp !== undefined) {
+        await rm(tmp, { recursive: true, force: true });
+        tmp = undefined;
+      }
+    });
+
+    const list = (third: string): string => `milk\neggs\n${third}bread\n`;
+    const MANIFEST = '{"api_name":"acme"}\n';
+
+    /** Base v1; this folder adds "groceries", published as v2; another preview removes it, published as v3. */
+    const revertedElsewhere = async (): Promise<{
+      h: Harness;
+      file: string;
+      pushed: string | undefined;
+    }> => {
+      tmp = await mkdtemp(join(tmpdir(), 'appbuilder-superseded-'));
+
+      const pluginDir = join(tmp, 'acme');
+      const file = join(pluginDir, 'src', 'list.js');
+
+      await mkdir(join(pluginDir, 'src'), { recursive: true });
+      await writeFile(join(pluginDir, 'kizen.json'), MANIFEST);
+      await writeFile(file, list('groceries\n'));
+
+      const server = makeServer({ live: '1' });
+
+      server.state.files.set('src-v1', zipOf({ 'kizen.json': MANIFEST, 'src/list.js': list('') }));
+
+      const real = createDefaultAppDeps(pluginDir);
+      const h = makeHarness({
+        server,
+        state: [stateEntry({ folderBaseLiveVersion: '1' })],
+        deps: {
+          cwd: pluginDir,
+          planMerge: real.planMerge,
+          applyMerge: real.applyMerge,
+          zipSourceDir: real.zipSourceDir,
+          readTextFile: real.readTextFile,
+          pathExists: real.pathExists,
+        },
+      });
+
+      await push(h, { yes: true });
+      expect(h.json()).toMatchObject({ ok: true, applied: true });
+
+      const pushed = h.entry()?.previewSourcePackageId;
+
+      await server.api.promotePreview(APP_API, USER);
+      server.pushPreviewFrom(
+        OTHER,
+        { 'kizen.json': MANIFEST, 'src/list.js': list('') },
+        lineageOf('2', pushed),
+      );
+      await server.api.promotePreview(APP_API, OTHER);
+      expect(server.state.live).toBe('3');
+      h.reset();
+
+      return { h, file, pushed };
+    };
+
+    const expectRevertApplied = async (h: Harness, file: string): Promise<void> => {
+      expect(h.stderr.join('')).toContain(PROMOTED_PREVIEW_NOTICE('2'));
+      expect(h.json()).toMatchObject({
+        ok: true,
+        status: 'merged',
+        baseVersion: '2',
+        targetVersion: '3',
+        conflicted: [],
+      });
+      expect(await readFile(file, 'utf8')).toBe(list(''));
+    };
+
+    it(
+      'merge after own publish and a later release that reverts the line applies the revert',
+      async () => {
+        const { h, file } = await revertedElsewhere();
+
+        await merge(h, { yes: true });
+        await expectRevertApplied(h, file);
+      },
+      REAL_IO_TIMEOUT,
+    );
+
+    it(
+      'merge refuses when a release read fails during the scan and leaves files and state unchanged',
+      async () => {
+        const { h, file, pushed } = await revertedElsewhere();
+        const writes = h.store.writes;
+
+        failScanOnce(h.server, 'getVersion');
+        await merge(h, { yes: true });
+
+        expect(h.exitCodes).toStrictEqual([1]);
+        expect(h.json()).toMatchObject({
+          ok: false,
+          message: PROMOTION_UNCONFIRMED_MESSAGE('Kizen is unreachable.'),
+        });
+        expect(await readFile(file, 'utf8')).toBe(list('groceries\n'));
+        expect(h.store.writes).toBe(writes);
+        expect(h.entry()).toMatchObject({
+          folderBaseLiveVersion: '1',
+          folderBaseSourcePackageId: 'src-v1',
+          previewSourcePackageId: pushed,
+        });
+
+        h.reset();
+        await merge(h, { yes: true });
+        await expectRevertApplied(h, file);
+      },
+      REAL_IO_TIMEOUT,
+    );
+
+    it(
+      'merge refuses on the same 404, then a healthy retry adopts the release',
+      async () => {
+        const { h, file, pushed } = await revertedElsewhere();
+        const writes = h.store.writes;
+
+        h.server.api.downloadFile.mockImplementationOnce((id) =>
+          Promise.reject(notFound(`/files/${id}/download`)),
+        );
+        await merge(h, { yes: true });
+
+        expect(h.exitCodes).toStrictEqual([1]);
+        expect(h.json()).toMatchObject({
+          ok: false,
+          code: 'not_found',
+          message: expect.stringMatching(
+            /^Couldn't check whether the preview this folder pushed was published/,
+          ) as unknown,
+        });
+        expect(h.server.api.downloadFile).toHaveBeenLastCalledWith(pushed);
+        expect(await readFile(file, 'utf8')).toBe(list('groceries\n'));
+        expect(h.store.writes).toBe(writes);
+        expect(h.entry()).toMatchObject({
+          folderBaseLiveVersion: '1',
+          folderBaseSourcePackageId: 'src-v1',
+          previewSourcePackageId: pushed,
+        });
+
+        h.reset();
+        await merge(h, { yes: true });
+        await expectRevertApplied(h, file);
+      },
+      REAL_IO_TIMEOUT,
+    );
   });
 });
 
