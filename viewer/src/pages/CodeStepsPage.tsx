@@ -14,7 +14,10 @@ import type { DeployablePlugin } from '@kizenapps/packager';
 import { usePluginConfig } from '../hooks/usePluginConfig.js';
 import { WhenBadge } from '../components/WhenBadge.js';
 import type { PluginBaseConfig } from '../types.js';
-import { buildStepInputs } from '@shared/lib/execution.js';
+import { buildStepInputs, isListParameter } from '@shared/lib/execution.js';
+
+const INPUT_CLASS_NAME =
+  'w-full rounded border border-black/10 bg-white px-2.5 py-1.5 font-mono text-[13px] text-neutral-800 placeholder:text-neutral-300 focus:border-blue-300 focus:outline-none';
 
 export const CodeStepsPage: FC = () => {
   const { apiName, stepApiName } = useParams({ strict: false });
@@ -113,10 +116,7 @@ export const CodeStepsPage: FC = () => {
     setResult(null);
 
     try {
-      const definedInputs = buildStepInputs(
-        selectedStep.inputs.map((i) => i.name),
-        inputValues,
-      );
+      const definedInputs = buildStepInputs(selectedStep.inputs, inputValues);
 
       let data: ExecutionResult;
 
@@ -125,8 +125,8 @@ export const CodeStepsPage: FC = () => {
           script: selectedStep.script,
           scriptRuntime: selectedStep.script_runtime,
           inputs: definedInputs,
-          inputTypes: Object.fromEntries(selectedStep.inputs.map((i) => [i.name, i.data_type])),
-          outputTypes: Object.fromEntries(selectedStep.outputs.map((o) => [o.name, o.data_type])),
+          inputParameters: selectedStep.inputs,
+          outputParameters: selectedStep.outputs,
           secretNames: selectedStep.secrets.map((s) => `${apiName ?? ''}__${s}`),
         });
       } else {
@@ -219,16 +219,31 @@ export const CodeStepsPage: FC = () => {
                     {input.label}
                     {input.required && <span className="ml-0.5 text-red-500">*</span>}
                   </label>
-                  <input
-                    type="text"
-                    value={inputValues[input.name] ?? ''}
-                    onChange={(e) => {
-                      setInputValues({ ...inputValues, [input.name]: e.target.value });
-                    }}
-                    placeholder={input.name}
-                    className="w-full rounded border border-black/10 bg-white px-2.5 py-1.5 font-mono text-[13px] text-neutral-800 placeholder:text-neutral-300 focus:border-blue-300 focus:outline-none"
-                  />
-                  <div className="mt-0.5 font-mono text-[10px] text-neutral-400">{input.name}</div>
+                  {isListParameter(input) ? (
+                    <textarea
+                      value={inputValues[input.name] ?? ''}
+                      onChange={(e) => {
+                        setInputValues({ ...inputValues, [input.name]: e.target.value });
+                      }}
+                      placeholder="One value per line"
+                      rows={3}
+                      className={INPUT_CLASS_NAME}
+                    />
+                  ) : (
+                    <input
+                      type="text"
+                      value={inputValues[input.name] ?? ''}
+                      onChange={(e) => {
+                        setInputValues({ ...inputValues, [input.name]: e.target.value });
+                      }}
+                      placeholder={input.name}
+                      className={INPUT_CLASS_NAME}
+                    />
+                  )}
+                  <div className="mt-0.5 font-mono text-[10px] text-neutral-400">
+                    {input.name}
+                    {isListParameter(input) && ' · list'}
+                  </div>
                 </div>
               ))}
             </div>
@@ -252,6 +267,7 @@ export const CodeStepsPage: FC = () => {
                   <span className="font-mono text-[10px] text-neutral-400">{output.name}</span>
                   <span className="ml-auto rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-neutral-500">
                     {output.data_type}
+                    {isListParameter(output) && '[]'}
                   </span>
                 </div>
               ))}

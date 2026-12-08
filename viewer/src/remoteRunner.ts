@@ -1,5 +1,11 @@
 import type { useApi } from './api.js';
-import { type StepInputValue, toStepInputValue } from '@shared/lib/execution.js';
+import {
+  type KizenEncodedValue,
+  type StepInputValue,
+  type StepParameter,
+  encodeStepInputs,
+  encodeStepOutputTypes,
+} from '@shared/lib/execution.js';
 import type {
   ExecutionResult,
   HttpRequestEntry,
@@ -14,14 +20,9 @@ export interface RemoteExecuteParams {
   script: string;
   scriptRuntime: string;
   inputs: Record<string, StepInputValue>;
-  inputTypes: Record<string, unknown>;
-  outputTypes: Record<string, unknown>;
+  inputParameters: readonly StepParameter[];
+  outputParameters: readonly StepParameter[];
   secretNames: string[];
-}
-
-interface KizenEncodedValue {
-  t: string;
-  v: unknown;
 }
 
 interface KizenHttpRequest {
@@ -53,92 +54,8 @@ interface KizenRunResponse {
   error: { error: string; detail: string } | null;
 }
 
-type AutomationDataType =
-  | 'string'
-  | 'number'
-  | 'boolean'
-  | 'date'
-  | 'datetime'
-  | 'phone_number'
-  | 'uuid'
-  | 'employee'
-  | 'entity';
-
-const DATA_TYPE_TO_KIZEN = {
-  string: 's',
-  number: 'n',
-  boolean: 'b',
-  date: 'd',
-  datetime: 'dt',
-  phone_number: 'p',
-  uuid: 'u',
-  employee: 'u',
-  entity: 'u',
-} satisfies Record<AutomationDataType, string>;
-
-export function toKizenType(
-  dataType: unknown,
-  kind: 'Input' | 'Output',
-  parameterName: string,
-): string {
-  const kizenType =
-    typeof dataType === 'string'
-      ? (DATA_TYPE_TO_KIZEN as Record<string, string | undefined>)[dataType.toLowerCase()]
-      : undefined;
-
-  if (kizenType === undefined) {
-    const found = dataType === undefined ? 'missing' : JSON.stringify(dataType);
-
-    throw new Error(
-      `${kind} "${parameterName}" has data_type ${found}, which is not a valid automation ` +
-        `data type. Valid values: ${Object.keys(DATA_TYPE_TO_KIZEN).join(', ')}. ` +
-        `Rebuild the plugin to see the full validation report.`,
-    );
-  }
-
-  return kizenType;
-}
-
 function isSupportedRuntime(runtime: string): boolean {
   return (SUPPORTED_RUNTIMES as readonly string[]).includes(runtime);
-}
-
-function encodeInputs(
-  inputs: Record<string, StepInputValue>,
-  inputTypes: Record<string, unknown>,
-): Record<string, KizenEncodedValue> | null {
-  const keys = Object.keys(inputs);
-
-  if (keys.length === 0) {
-    return null;
-  }
-
-  const encoded: Record<string, KizenEncodedValue> = {};
-
-  for (const key of keys) {
-    encoded[key] = {
-      t: toKizenType(inputTypes[key], 'Input', key),
-      v: toStepInputValue(inputs[key]),
-    };
-  }
-
-  return encoded;
-}
-
-function encodeOutputTypes(outputTypes: Record<string, unknown>): Record<string, string> | null {
-  const keys = Object.keys(outputTypes);
-
-  if (keys.length === 0) {
-    return null;
-  }
-
-  const encoded: Record<string, string> = {};
-
-  for (const key of keys) {
-    encoded[key] = toKizenType(outputTypes[key], 'Output', key);
-  }
-
-  return encoded;
 }
 
 function decodeOutputValues(
@@ -214,8 +131,8 @@ export async function executeRemoteStep(
     user_script: params.script,
     runtime,
     secrets: params.secretNames.length > 0 ? params.secretNames : undefined,
-    inputs: encodeInputs(params.inputs, params.inputTypes),
-    output_types: encodeOutputTypes(params.outputTypes),
+    inputs: encodeStepInputs(params.inputParameters, params.inputs),
+    output_types: encodeStepOutputTypes(params.outputParameters),
   };
 
   try {
