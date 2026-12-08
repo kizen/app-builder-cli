@@ -415,10 +415,6 @@ async function promotedPreviewOf(
       ? { status: 'promoted', promoted: { version, sourceId: pushed } }
       : NOT_PROMOTED;
   } catch (error) {
-    if (isNotFound(error)) {
-      return NOT_PROMOTED;
-    }
-
     const cause = appFailure(error);
 
     return {

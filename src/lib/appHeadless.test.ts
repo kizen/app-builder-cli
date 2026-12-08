@@ -4752,6 +4752,36 @@ describe('a preview pushed from here and published outside the CLI', () => {
     }
   });
 
+  it("push refuses when the matched release's pushed package download is not found", async () => {
+    const { h, pushed } = await supersededElsewhere();
+    const writes = h.store.writes;
+
+    h.server.state.files.delete(String(pushed));
+    await push(h, { yes: true });
+
+    expect(h.exitCodes).toStrictEqual([1]);
+
+    const result = h.json();
+
+    expect(result).toMatchObject({ ok: false, code: 'not_found' });
+    expect(String(result.message)).toMatch(
+      /^Couldn't check whether the preview this folder pushed was published/,
+    );
+    expect(h.server.calls.slice(0, 4)).toStrictEqual([
+      'listApps',
+      'getVersion:3',
+      'getVersion:2',
+      `download:${String(pushed)}`,
+    ]);
+    expect(h.server.writes()).toStrictEqual([]);
+    expect(h.store.writes).toBe(writes);
+    expect(h.entry()).toMatchObject({
+      folderBaseLiveVersion: '1',
+      folderBaseSourcePackageId: 'src-v1',
+      previewSourcePackageId: pushed,
+    });
+  });
+
   it('rollback, publish and deleting your preview refuse while the scan is inconclusive', async () => {
     const commands: [string, (h: Harness) => Promise<void>][] = [
       ['rollback', (h) => rollback(h, '1', { yes: true })],
@@ -4883,6 +4913,41 @@ describe('a preview pushed from here and published outside the CLI', () => {
           ok: false,
           message: PROMOTION_UNCONFIRMED_MESSAGE('Kizen is unreachable.'),
         });
+        expect(await readFile(file, 'utf8')).toBe(list('groceries\n'));
+        expect(h.store.writes).toBe(writes);
+        expect(h.entry()).toMatchObject({
+          folderBaseLiveVersion: '1',
+          folderBaseSourcePackageId: 'src-v1',
+          previewSourcePackageId: pushed,
+        });
+
+        h.reset();
+        await merge(h, { yes: true });
+        await expectRevertApplied(h, file);
+      },
+      REAL_IO_TIMEOUT,
+    );
+
+    it(
+      'merge refuses on the same 404, then a healthy retry adopts the release',
+      async () => {
+        const { h, file, pushed } = await revertedElsewhere();
+        const writes = h.store.writes;
+
+        h.server.api.downloadFile.mockImplementationOnce((id) =>
+          Promise.reject(notFound(`/files/${id}/download`)),
+        );
+        await merge(h, { yes: true });
+
+        expect(h.exitCodes).toStrictEqual([1]);
+        expect(h.json()).toMatchObject({
+          ok: false,
+          code: 'not_found',
+          message: expect.stringMatching(
+            /^Couldn't check whether the preview this folder pushed was published/,
+          ) as unknown,
+        });
+        expect(h.server.api.downloadFile).toHaveBeenLastCalledWith(pushed);
         expect(await readFile(file, 'utf8')).toBe(list('groceries\n'));
         expect(h.store.writes).toBe(writes);
         expect(h.entry()).toMatchObject({
