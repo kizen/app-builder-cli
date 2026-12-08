@@ -5,6 +5,7 @@ import {
   headlessWriteGate,
   resolveCredentials,
   writeFailure,
+  writeResult,
   type CommandDeps,
   type CommandErrorCode,
   type OAuthCommandDeps,
@@ -275,5 +276,54 @@ describe('writeFailure', () => {
         },
       ],
     });
+  });
+});
+
+describe('run notices in JSON output', () => {
+  const printed = (deps: CommandDeps): unknown =>
+    JSON.parse(String((deps.writeStdout as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]));
+
+  it("writeResult and writeFailure list the run's notices first, each once, and only in JSON", () => {
+    const notices = ['setup notice', 'plan notice'];
+    const result = { ok: true, notices: ['plan notice', 'own notice'], next: [] };
+    const json = makeDeps();
+
+    writeResult({ json: true, deps: json, notices }, result, 'text\n');
+    expect(printed(json)).toStrictEqual({
+      ok: true,
+      notices: ['setup notice', 'plan notice', 'own notice'],
+      next: [],
+    });
+
+    const failed = makeDeps();
+
+    writeFailure({ json: true, deps: failed, notices }, failure('not_found', 'gone'), () => []);
+    expect(printed(failed)).toStrictEqual({
+      ok: false,
+      code: 'not_found',
+      message: 'gone',
+      notices: ['setup notice', 'plan notice'],
+    });
+
+    const text = makeDeps();
+
+    writeResult({ json: false, deps: text, notices }, result, 'text\n');
+    writeFailure({ json: false, deps: text, notices }, failure('not_found', 'gone'), () => []);
+    expect((text.writeStdout as ReturnType<typeof vi.fn>).mock.calls).toStrictEqual([['text\n']]);
+    expect((text.writeStderr as ReturnType<typeof vi.fn>).mock.calls).toStrictEqual([
+      ['Error: gone\n'],
+    ]);
+  });
+
+  it('adds no notices field when the run and the result have none', () => {
+    const quiet = makeDeps();
+
+    writeResult({ json: true, deps: quiet, notices: [] }, { ok: true }, '');
+    expect(printed(quiet)).toStrictEqual({ ok: true });
+
+    const empty = makeDeps();
+
+    writeResult({ json: true, deps: empty, notices: [] }, { ok: true, notices: [] }, '');
+    expect(printed(empty)).toStrictEqual({ ok: true, notices: [] });
   });
 });

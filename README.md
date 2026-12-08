@@ -646,6 +646,8 @@ A push adds the CLI's entries to `.gitignore` when they're missing and then zips
 
 A publish that can't confirm that the release is the preview it reviewed (the preview was pushed again from elsewhere, or the check failed) still publishes, but says in `warnings` that this folder's base wasn't advanced. The next publish from this folder then stops with `publish_conflict`; merge, push and publish again.
 
+Every notice an `app` command prints to stderr is also in its JSON `notices`, success or failure: the sign-in's first (an API-key profile pinned in `.kizenapp/config.json` that it ignored), then the app state's (an unreadable `.kizenapp/apps.json`, or a preview pushed from this folder that was published outside the CLI and became its base), then the command's own (a recorded base it ignored, a source zipped without git, and the like), each once. A `base_required` failure also lists the notices its `message` starts with (a recorded base it ignored, say). Stderr still prints them as they're found. A result that always had `notices` has it even when empty; other results, and failures, have it only when there's a notice.
+
 #### Failures and exit codes
 
 With `--json` a failure is `{ "ok": false, "code", "message", "hint"?, … }` on stdout. Exit `0` is success, dry runs included; exit `2` means the command stopped for a decision (`needs_choice` or `base_required`) and its `choices` say how to go on; every other failure exits `1`. Each choice carries `argv`, the whole command to run as given: `--json` and the run's account flags are already in it.

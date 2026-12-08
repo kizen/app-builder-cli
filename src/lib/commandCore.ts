@@ -93,6 +93,7 @@ export interface CommandFailure<
   files?: string[];
   next?: NextCommand[];
   sandbox?: 'codex_network_disabled';
+  notices?: string[];
 }
 
 export type CommandStep<T, F extends CommandFailure<string> = CommandFailure> =
@@ -484,6 +485,8 @@ export type ChoiceArgv<
 export interface CommandOutput {
   json: boolean;
   deps: Pick<CommandDeps, 'writeStdout' | 'writeStderr' | 'setExitCode' | 'processEnv'>;
+  /** Notices the run wrote to stderr: its JSON result or failure lists them in `notices`. */
+  notices?: readonly string[];
 }
 
 export const jsonArgs = (output: CommandOutput): string[] => (output.json ? ['--json'] : []);
@@ -525,6 +528,20 @@ function withSandboxHint<F extends CommandFailure<string>>(
   };
 }
 
+/** The run's notices first, then the result's own, each once; no field added when both are empty. */
+function withRunNotices<T extends { notices?: readonly string[] }>(
+  output: CommandOutput,
+  result: T,
+): T {
+  if (output.notices === undefined) {
+    return result;
+  }
+
+  const notices = [...new Set([...output.notices, ...(result.notices ?? [])])];
+
+  return result.notices === undefined && notices.length === 0 ? result : { ...result, notices };
+}
+
 const commandText = (argv: readonly string[]): string => argv.map(quoteArg).join(' ');
 
 function formatFailureText<TKind extends string, TChoice extends CommandChoice>(
@@ -560,7 +577,7 @@ export function writeFailure<TKind extends string, TChoice extends CommandChoice
   result: CommandFailure<TKind, TChoice>,
   choiceArgv: ChoiceArgv<TKind, TChoice>,
 ): void {
-  const hinted = withSandboxHint(result, output.deps.processEnv);
+  const hinted = withRunNotices(output, withSandboxHint(result, output.deps.processEnv));
   const { choices, ...rest } = hinted;
   const printed: CommandFailure<TKind, RunnableChoice<TChoice>> = choices === undefined
     ? rest
@@ -580,12 +597,12 @@ export function writeFailure<TKind extends string, TChoice extends CommandChoice
 
 export function writeResult(
   output: CommandOutput,
-  result: unknown,
+  result: Record<string, unknown>,
   text: string,
   jsonText = text,
 ): void {
   if (output.json) {
-    output.deps.writeStdout(`${JSON.stringify(result, null, 2)}\n`);
+    output.deps.writeStdout(`${JSON.stringify(withRunNotices(output, result), null, 2)}\n`);
     output.deps.writeStderr(jsonText);
   } else {
     output.deps.writeStdout(text);
