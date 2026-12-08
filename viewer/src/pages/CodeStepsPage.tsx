@@ -1,6 +1,6 @@
 import { useParams, useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
-import { type FC, useEffect, useMemo, useState } from 'react';
+import { type FC, useEffect, useId, useMemo, useState } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faPlay, faSpinner } from '@fortawesome/free-solid-svg-icons';
 import { useApi } from '../api.js';
@@ -25,6 +25,7 @@ export const CodeStepsPage: FC = () => {
 
   const { data: bundle, isLoading, isError } = useQuery(bundleQueryOptions);
   const request = useApi();
+  const inputIdBase = useId();
 
   const [isRunning, setIsRunning] = useState(false);
   const [result, setResult] = useState<ExecutionResult | null>(null);
@@ -213,39 +214,45 @@ export const CodeStepsPage: FC = () => {
           </div>
           {selectedStep.inputs.length > 0 ? (
             <div className="space-y-3">
-              {selectedStep.inputs.map((input) => (
-                <div key={input.name}>
-                  <label className="mb-1 block text-[12px] text-neutral-700">
-                    {input.label}
-                    {input.required && <span className="ml-0.5 text-red-500">*</span>}
-                  </label>
-                  {isListParameter(input) ? (
-                    <textarea
-                      value={inputValues[input.name] ?? ''}
-                      onChange={(e) => {
-                        setInputValues({ ...inputValues, [input.name]: e.target.value });
-                      }}
-                      placeholder="One value per line"
-                      rows={3}
-                      className={INPUT_CLASS_NAME}
-                    />
-                  ) : (
-                    <input
-                      type="text"
-                      value={inputValues[input.name] ?? ''}
-                      onChange={(e) => {
-                        setInputValues({ ...inputValues, [input.name]: e.target.value });
-                      }}
-                      placeholder={input.name}
-                      className={INPUT_CLASS_NAME}
-                    />
-                  )}
-                  <div className="mt-0.5 font-mono text-[10px] text-neutral-400">
-                    {input.name}
-                    {isListParameter(input) && ' · list'}
+              {selectedStep.inputs.map((input, index) => {
+                const controlId = `${inputIdBase}-${String(index)}`;
+
+                return (
+                  <div key={input.name}>
+                    <label htmlFor={controlId} className="mb-1 block text-[12px] text-neutral-700">
+                      {input.label}
+                      {input.required && <span className="ml-0.5 text-red-500">*</span>}
+                    </label>
+                    {isListParameter(input) ? (
+                      <textarea
+                        id={controlId}
+                        value={inputValues[input.name] ?? ''}
+                        onChange={(e) => {
+                          setInputValues({ ...inputValues, [input.name]: e.target.value });
+                        }}
+                        placeholder="One value per line"
+                        rows={3}
+                        className={INPUT_CLASS_NAME}
+                      />
+                    ) : (
+                      <input
+                        id={controlId}
+                        type="text"
+                        value={inputValues[input.name] ?? ''}
+                        onChange={(e) => {
+                          setInputValues({ ...inputValues, [input.name]: e.target.value });
+                        }}
+                        placeholder={input.name}
+                        className={INPUT_CLASS_NAME}
+                      />
+                    )}
+                    <div className="mt-0.5 font-mono text-[10px] text-neutral-400">
+                      {input.name}
+                      {isListParameter(input) && ' · list'}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           ) : (
             <p className="m-0 text-[12px] text-neutral-400">None defined.</p>
