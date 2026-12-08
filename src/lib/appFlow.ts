@@ -946,7 +946,7 @@ function baseRequired(
   live: string,
   extra: { preview?: ContinuablePreview | null; notices?: readonly string[] } = {},
 ): AppFailure {
-  const { preview } = extra;
+  const { preview, notices = [] } = extra;
   const choices: CommandChoice[] = [
     {
       value: 'merge',
@@ -978,8 +978,8 @@ function baseRequired(
 
   return failure(
     'base_required',
-    `${(extra.notices ?? []).map((notice) => `${notice} `).join('')}No base version is recorded for this folder, and Live is v${live}. Merge Live into this folder, or record that it already contains Live, then push.${continueText}`,
-    { choice: 'base', choices },
+    `${notices.map((notice) => `${notice} `).join('')}No base version is recorded for this folder, and Live is v${live}. Merge Live into this folder, or record that it already contains Live, then push.${continueText}`,
+    { choice: 'base', choices, ...(notices.length === 0 ? {} : { notices: [...notices] }) },
   );
 }
 

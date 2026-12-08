@@ -133,6 +133,11 @@ interface Runner {
     production: boolean,
   ) => { applyArgv: string[]; requiresProductionConsent: boolean };
   pin: (account: CommandAccount) => void;
+  /**
+   * Writes notices to stderr and adds them to the run's JSON `notices`. Setup notices (sign-in and
+   * app context) are listed before the command's own, whenever they're written.
+   */
+  notify: (notices: readonly string[], kind?: 'setup' | 'command') => void;
 }
 
 export type AppNextStep =
@@ -147,7 +152,9 @@ function runner(
   options: AppCommandOptions,
   deps: AppDeps,
 ): Runner {
-  const output: CommandOutput = { json: options.json === true, deps };
+  const notices: string[] = [];
+  let setupCount = 0;
+  const output: CommandOutput = { json: options.json === true, deps, notices };
   let credentials = credentialArgs(options, deps.processEnv);
   const completeArgv = (argv: string[]): string[] => [
     ...argv,
@@ -176,6 +183,16 @@ function runner(
     appArgv,
     pin: (account) => {
       credentials = pinnedCredentialArgs(options, account);
+    },
+    notify: (written, kind = 'command') => {
+      writeNotices(deps, written);
+
+      if (kind === 'setup') {
+        notices.splice(setupCount, 0, ...written);
+        setupCount += written.length;
+      } else {
+        notices.push(...written);
+      }
     },
     apply: (args, production) => ({
       applyArgv: appArgv([...args, '--yes', ...(production ? ['--allow-production'] : [])]),
@@ -207,7 +224,7 @@ interface Signed {
 async function signIn(
   options: AuthFlags,
   deps: AppDeps,
-  pin: Runner['pin'],
+  { pin, notify }: Pick<Runner, 'pin' | 'notify'>,
 ): Promise<AppStep<Signed>> {
   const step = await resolveCredentials(options, deps);
 
@@ -217,7 +234,7 @@ async function signIn(
 
   pin(step.value.credentials);
 
-  writeNotices(deps, step.value.notices);
+  notify(step.value.notices, 'setup');
 
   return success({ credentials: step.value.credentials, client: step.value.client });
 }
@@ -226,6 +243,7 @@ async function contextFor(
   signed: Signed,
   baseApiName: string | undefined,
   deps: AppDeps,
+  notify: Runner['notify'],
 ): Promise<AppStep<AppContext>> {
   let name = baseApiName;
 
@@ -240,7 +258,7 @@ async function contextFor(
   const context = await loadAppContext({ ...signed, baseApiName: name }, deps);
 
   if (context.ok) {
-    writeNotices(deps, context.value.notices);
+    notify(context.value.notices, 'setup');
   }
 
   return context;
@@ -249,9 +267,10 @@ async function contextFor(
 async function openContext(
   options: AppCommandOptions,
   deps: AppDeps,
-  { fail, pin }: Pick<Runner, 'fail' | 'pin'>,
+  run: Pick<Runner, 'fail' | 'pin' | 'notify'>,
 ): Promise<AppContext | null> {
-  const signed = await signIn(options, deps, pin);
+  const { fail } = run;
+  const signed = await signIn(options, deps, run);
 
   if (!signed.ok) {
     fail(signed);
@@ -259,7 +278,7 @@ async function openContext(
     return null;
   }
 
-  const context = await contextFor(signed.value, undefined, deps);
+  const context = await contextFor(signed.value, undefined, deps, run.notify);
 
   if (!context.ok) {
     fail(context);
@@ -483,7 +502,7 @@ export async function runAppVersionsHeadless(
       ],
     };
 
-    writeNotices(deps, jsNotices);
+    run.notify(jsNotices);
     writeResult(
       output,
       {
@@ -537,7 +556,7 @@ export const pushedLine = (appName: string, applied: AppliedAppPush): string =>
 
 export async function runAppPushHeadless(options: AppPushOptions, deps: AppDeps): Promise<void> {
   const run = runner('appbuilder app push', [], options, deps);
-  const { output, fail, appArgv, apply } = run;
+  const { output, fail, appArgv, apply, notify } = run;
   const pushArgs = [
     'push',
     ...(options.force === true ? ['--force'] : []),
@@ -547,7 +566,7 @@ export async function runAppPushHeadless(options: AppPushOptions, deps: AppDeps)
   ];
 
   try {
-    const signed = await signIn(options, deps, run.pin);
+    const signed = await signIn(options, deps, run);
 
     if (!signed.ok) {
       fail(signed);
@@ -570,10 +589,10 @@ export async function runAppPushHeadless(options: AppPushOptions, deps: AppDeps)
     }
 
     if (source.notice !== undefined) {
-      deps.writeStderr(`${source.notice}\n`);
+      notify([source.notice]);
     }
 
-    const contextStep = await contextFor(signed.value, deployable.api_name, deps);
+    const contextStep = await contextFor(signed.value, deployable.api_name, deps, notify);
 
     if (!contextStep.ok) {
       fail(contextStep);
@@ -600,7 +619,7 @@ export async function runAppPushHeadless(options: AppPushOptions, deps: AppDeps)
 
     const plan = planned.value;
 
-    writeNotices(deps, plan.notices);
+    notify(plan.notices);
 
     const gate = headlessWriteGate(options, context.credentials.environment);
 
@@ -623,7 +642,7 @@ export async function runAppPushHeadless(options: AppPushOptions, deps: AppDeps)
       const jsNotices = jsActionsNotices(jsCheck);
       const jsNext = jsActionsNext(jsCheck, appArgv);
 
-      writeNotices(deps, jsNotices);
+      notify(jsNotices);
 
       return {
         jsNext,
@@ -787,7 +806,7 @@ export async function runAppPublishHeadless(
       const jsNotices = jsActionsNotices(jsCheck);
       const warnings = [...planWarnings, ...jsActionsWarnings(jsCheck)];
 
-      writeNotices(deps, jsNotices);
+      run.notify(jsNotices);
       writeDryRun(
         output,
         gate.value,
@@ -830,7 +849,7 @@ export async function runAppPublishHeadless(
     const jsNext = jsActionsNext(jsCheck, appArgv);
     const warnings = [...planWarnings, ...applied.value.warnings, ...jsActionsWarnings(jsCheck)];
 
-    writeNotices(deps, jsNotices);
+    run.notify(jsNotices);
 
     writeResult(
       output,
@@ -1055,7 +1074,7 @@ export async function runAppMergeHeadless(
 
     const plan = planned.value;
 
-    writeNotices(deps, plan.notices);
+    run.notify(plan.notices);
 
     const gate = headlessWriteGate(
       { dryRun: options.dryRun === true, yes: options.yes === true, allowProduction: true },
@@ -1481,7 +1500,7 @@ export async function runAppActionsLinkHeadless(
     const skillWarnings = await agentSkillWarnings(deps);
     const planWarnings = [...plan.warnings, ...skillWarnings];
 
-    writeNotices(deps, plan.notices);
+    run.notify(plan.notices);
 
     if (plan.change === 'up_to_date') {
       writeResult(
@@ -1784,7 +1803,7 @@ export async function runAppPreviewDeleteHeadless(
       const { updated } = plan.preview;
       const notices = updated === null ? [UNPINNED_PREVIEW_NOTICE] : [];
 
-      writeNotices(deps, notices);
+      run.notify(notices);
       writeDryRun(
         output,
         gate.value,

@@ -23,7 +23,9 @@ import {
   REPLACED_BASE_NOTICE,
   REPLACED_PREVIEW_WARNING,
   zipFileHashes,
+  type AppDeps,
 } from './appFlow.js';
+import { pinnedProfileNotice } from './authSelection.js';
 import { createOAuthCommandDeps } from './commandCore.js';
 import {
   runAppMergeHeadless,
@@ -5121,6 +5123,383 @@ describe('recorded bases that no longer name a version', () => {
       ok: false,
       code: 'api_error',
       hint: PREVIEW_SOURCE_UNREADABLE_HINT,
+    });
+  });
+});
+
+describe('JSON results list every notice written to stderr', () => {
+  const STATE_NOTICE = '.kizenapp/apps.json is not valid JSON, so it was ignored.';
+  const SOURCE_NOTICE = 'Not in a git work tree, so every file in the folder was zipped.';
+  const PINNED = pinnedProfileNotice('old-profile');
+
+  /** Signed in with a session while `.kizenapp/config.json` pins an API-key profile. */
+  const pinnedSession = (): Partial<AppDeps> => ({
+    loadConfig: vi.fn(() => Promise.resolve({ activeCredentialProfile: 'old-profile' })),
+    oauth: {
+      listSessions: vi.fn(() => Promise.resolve<Environment[]>(['staging'])),
+      listAccounts: vi.fn(() =>
+        Promise.resolve([
+          { account: { businessId: BIZ, userId: USER }, session: undefined, current: true },
+        ]),
+      ),
+      connect: vi.fn(() =>
+        Promise.resolve({
+          identity: {
+            userId: USER,
+            businessId: BIZ,
+            businessName: undefined,
+            fullName: undefined,
+            email: undefined,
+          },
+          client: { fakeUser: USER } as unknown as KizenClient,
+        }),
+      ),
+    },
+  });
+
+  const zippedWithNotice = (h: Harness): void => {
+    h.deps.zipSourceDir = vi.fn(() =>
+      Promise.resolve({
+        bytes: zipOf(h.local.files),
+        files: Object.keys(h.local.files).sort(),
+        mode: 'walk' as const,
+        notice: SOURCE_NOTICE,
+      }),
+    );
+  };
+
+  const sessionPush = (h: Harness, extra: Extra = {}): Promise<void> =>
+    runAppPushHeadless({ json: true, env: 'staging', ...extra }, h.deps);
+
+  /** A folder whose pushed preview was then published as Live v2 in Kizen. */
+  const promotedInKizen = async (): Promise<Harness> => {
+    const server = makeServer({ live: '1' });
+    const h = makeHarness({ server, state: [stateEntry({ folderBaseLiveVersion: '1' })] });
+
+    await push(h, { yes: true });
+    await server.api.promotePreview(APP_API, USER);
+    expect(server.state.live).toBe('2');
+    h.reset();
+
+    return h;
+  };
+
+  const noticesOf = (h: Harness): unknown => h.json().notices;
+
+  it('json push includes the promoted-preview notice after a UI promotion', async () => {
+    const h = await promotedInKizen();
+
+    await push(h);
+    expect(h.json()).toMatchObject({ ok: true, dryRun: true });
+    expect(noticesOf(h)).toStrictEqual([PROMOTED_PREVIEW_NOTICE('2')]);
+    expect(h.stderr.join('')).toContain(PROMOTED_PREVIEW_NOTICE('2'));
+
+    h.reset();
+    await push(h, { yes: true });
+    expect(h.json()).toMatchObject({ ok: true, applied: true });
+    expect(noticesOf(h)).toStrictEqual([PROMOTED_PREVIEW_NOTICE('2')]);
+    expect(h.stderr.join('')).toContain(PROMOTED_PREVIEW_NOTICE('2'));
+  });
+
+  it('json failure result carries context notices', async () => {
+    const promoted = await promotedInKizen();
+
+    await publish(promoted, { yes: true });
+    expect(promoted.exitCodes).toStrictEqual([1]);
+    expect(promoted.json()).toMatchObject({
+      ok: false,
+      code: 'no_preview',
+      notices: [PROMOTED_PREVIEW_NOTICE('2')],
+    });
+    expect(promoted.stderr.join('')).toContain(PROMOTED_PREVIEW_NOTICE('2'));
+
+    const unrecorded = makeHarness({
+      server: makeServer({ live: '3' }),
+      stateNotice: STATE_NOTICE,
+    });
+
+    await push(unrecorded, { yes: true });
+    expect(unrecorded.exitCodes).toStrictEqual([2]);
+    expect(unrecorded.json()).toMatchObject({
+      ok: false,
+      code: 'base_required',
+      notices: [STATE_NOTICE],
+    });
+
+    const plain = makeHarness({ server: makeServer({ live: '3' }) });
+
+    await push(plain, { yes: true });
+    expect(plain.json()).toMatchObject({ ok: false, code: 'base_required' });
+    expect(plain.json()).not.toHaveProperty('notices');
+  });
+
+  it('json notices are not duplicated', async () => {
+    const server = makeServer({ live: '3' });
+
+    server.recreate('3');
+
+    const h = makeHarness({
+      server,
+      state: [stateEntry({ folderBaseSourcePackageId: 'src-v3' })],
+      files: { 'kizen.json': '{"api_name":"acme","local":true}', 'src/new.js': 'x' },
+    });
+
+    h.mocks.planMerge.mockImplementation((input) =>
+      Promise.resolve(input.base === null ? { status: 'no_base' } : readyPlan()),
+    );
+    await merge(h);
+    expect(h.json()).toMatchObject({ ok: true, dryRun: true, kind: 'fallback' });
+    expect(noticesOf(h)).toStrictEqual([REPLACED_BASE_NOTICE('3')]);
+    expect(h.stderr.filter((line) => line === `${REPLACED_BASE_NOTICE('3')}\n`)).toHaveLength(1);
+
+    const promoted = await promotedInKizen();
+
+    await versions(promoted);
+    expect(noticesOf(promoted)).toStrictEqual([PROMOTED_PREVIEW_NOTICE('2')]);
+  });
+
+  it('json notices keep credentials, context, command order', async () => {
+    const h = makeHarness({
+      server: makeServer({ exists: false, live: null }),
+      stateNotice: STATE_NOTICE,
+      deps: pinnedSession(),
+    });
+
+    zippedWithNotice(h);
+    await sessionPush(h, { yes: true });
+
+    // stderr keeps the order the notices were found in: the source is zipped before the context loads.
+    expect(h.stderr.slice(0, 3)).toStrictEqual([
+      `${PINNED}\n`,
+      `${SOURCE_NOTICE}\n`,
+      `${STATE_NOTICE}\n`,
+    ]);
+    expect(h.json()).toMatchObject({ ok: true, applied: true });
+    expect(noticesOf(h)).toStrictEqual([PINNED, STATE_NOTICE, SOURCE_NOTICE]);
+
+    const refused = makeHarness({
+      server: makeServer({ live: '3' }),
+      stateNotice: STATE_NOTICE,
+      deps: pinnedSession(),
+    });
+
+    zippedWithNotice(refused);
+    await sessionPush(refused, { yes: true });
+    expect(refused.json()).toMatchObject({
+      ok: false,
+      code: 'base_required',
+      notices: [PINNED, STATE_NOTICE, SOURCE_NOTICE],
+    });
+  });
+
+  it('json merge and versions include context notices', async () => {
+    const h = await promotedInKizen();
+    const notice = PROMOTED_PREVIEW_NOTICE('2');
+
+    await versions(h);
+    expect(h.json()).toMatchObject({ ok: true, notices: [notice] });
+
+    h.reset();
+    await merge(h);
+    expect(h.json()).toMatchObject({ ok: true, kind: 'up_to_date', notices: [notice] });
+
+    h.reset();
+    await pull(h, '2');
+    expect(h.json()).toMatchObject({ ok: true, version: '2', notices: [notice] });
+
+    h.reset();
+    await rollback(h, '1', { yes: true });
+    expect(h.json()).toMatchObject({ ok: true, applied: true, notices: [notice] });
+
+    const untouched = makeHarness({ server: makeServer({ live: '3' }), state: [stateEntry()] });
+
+    await rollback(untouched, '2', { yes: true });
+    expect(untouched.json()).toMatchObject({ ok: true, applied: true });
+    expect(untouched.json()).not.toHaveProperty('notices');
+  });
+
+  it('json base_required failure lists the base notices it folded into its message', async () => {
+    const files = { 'kizen.json': '{"api_name":"acme","local":true}', 'src/new.js': 'x' };
+    const recorded = stateEntry({ folderBaseSourcePackageId: 'src-v3' });
+    const replacedServer = makeServer({ live: '3' });
+
+    replacedServer.recreate('3');
+
+    const goneServer = makeServer({ live: '2', deleted: ['3'] });
+
+    for (const [server, notice] of [
+      [replacedServer, REPLACED_BASE_NOTICE('3')],
+      [goneServer, GONE_BASE_NOTICE('3')],
+    ] as const) {
+      const h = makeHarness({ server, state: [recorded], files, stateNotice: STATE_NOTICE });
+      const live = server.state.live ?? '';
+
+      await push(h, { yes: true });
+      expect(h.exitCodes).toStrictEqual([2]);
+
+      const result = h.json();
+
+      expect(result).toMatchObject({
+        ok: false,
+        code: 'base_required',
+        message: `${notice} No base version is recorded for this folder, and Live is v${live}. Merge Live into this folder, or record that it already contains Live, then push.`,
+      });
+      expect(result.notices).toStrictEqual([STATE_NOTICE, notice]);
+    }
+  });
+
+  describe('text mode output unchanged', () => {
+    const output = (h: Harness): { stdout: string[]; stderr: string[] } => ({
+      stdout: [...h.stdout],
+      stderr: [...h.stderr],
+    });
+
+    it('push', async () => {
+      const h = await promotedInKizen();
+
+      await runAppPushHeadless({ ...API_KEY }, h.deps);
+      expect(output(h)).toMatchInlineSnapshot(`
+        {
+          "stderr": [
+            "The preview this folder pushed was published as Live v2 outside this command, so v2 is now this folder's base.
+        ",
+            "Dry run only: pass --yes to write.
+        ",
+          ],
+          "stdout": [
+            "Environment: staging
+        Business: biz
+        App: Acme (acme_abc123)
+        Live: v2
+        Source: 1 files (git), 150 bytes
+        Thumbnail: yes
+        Preview: new
+        Base: v2 (recorded for this folder)
+        ",
+          ],
+        }
+      `);
+
+      const noticed = makeHarness({
+        server: makeServer({ exists: false, live: null }),
+        stateNotice: STATE_NOTICE,
+        deps: pinnedSession(),
+      });
+
+      zippedWithNotice(noticed);
+      await runAppPushHeadless({ env: 'staging', yes: true }, noticed.deps);
+      expect(output(noticed)).toMatchInlineSnapshot(`
+        {
+          "stderr": [
+            "Ignoring the API-key profile "old-profile" pinned in .kizenapp/config.json and using your sign-in session. Pass --profile old-profile to use the API key.
+        ",
+            "Not in a git work tree, so every file in the folder was zipped.
+        ",
+            ".kizenapp/apps.json is not valid JSON, so it was ignored.
+        ",
+          ],
+          "stdout": [
+            "✓ Saved your preview of Acme (acme_abc123)
+        Environment: staging
+        Business: biz
+        App: acme (not published to this business yet)
+        Live: none
+        Source: 1 files (walk), 150 bytes
+        Thumbnail: yes
+        Preview: new
+        Base: none (the app has no Live version yet)
+        ",
+          ],
+        }
+      `);
+
+      const refused = makeHarness({
+        server: makeServer({ live: '3' }),
+        stateNotice: STATE_NOTICE,
+        deps: pinnedSession(),
+      });
+
+      zippedWithNotice(refused);
+      await runAppPushHeadless({ env: 'staging', yes: true }, refused.deps);
+      expect(output(refused)).toMatchInlineSnapshot(`
+        {
+          "stderr": [
+            "Ignoring the API-key profile "old-profile" pinned in .kizenapp/config.json and using your sign-in session. Pass --profile old-profile to use the API key.
+        ",
+            "Not in a git work tree, so every file in the folder was zipped.
+        ",
+            ".kizenapp/apps.json is not valid JSON, so it was ignored.
+        ",
+            "Error: No base version is recorded for this folder, and Live is v3. Merge Live into this folder, or record that it already contains Live, then push.
+        Choices:
+          Preview merging Live v3 into this folder  →  appbuilder app merge --release 3 --env staging --business biz --user user-1
+          This folder already contains Live v3  →  appbuilder app merge --release 3 --accept-live-base --yes --env staging --business biz --user user-1
+        ",
+          ],
+          "stdout": [],
+        }
+      `);
+    });
+
+    it('merge', async () => {
+      const h = await promotedInKizen();
+
+      await runAppMergeHeadless({ ...API_KEY }, h.deps);
+      expect(output(h)).toMatchInlineSnapshot(`
+        {
+          "stderr": [
+            "The preview this folder pushed was published as Live v2 outside this command, so v2 is now this folder's base.
+        ",
+            "Dry run only: pass --yes to write.
+        ",
+          ],
+          "stdout": [
+            "Environment: staging
+        Business: biz
+        App: Acme (acme_abc123)
+        Live: v2
+        Base: v2
+        This folder already includes v2.
+        ",
+          ],
+        }
+      `);
+
+      h.reset();
+      await runAppMergeHeadless({ ...API_KEY, yes: true }, h.deps);
+      expect(output(h)).toMatchInlineSnapshot(`
+        {
+          "stderr": [
+            "The preview this folder pushed was published as Live v2 outside this command, so v2 is now this folder's base.
+        ",
+          ],
+          "stdout": [
+            "Environment: staging
+        Business: biz
+        App: Acme (acme_abc123)
+        Live: v2
+        ✓ This folder already includes v2.
+        ",
+          ],
+        }
+      `);
+    });
+
+    it('publish refusal', async () => {
+      const h = await promotedInKizen();
+
+      await runAppPublishHeadless({ ...API_KEY, yes: true }, h.deps);
+      expect(output(h)).toMatchInlineSnapshot(`
+        {
+          "stderr": [
+            "The preview this folder pushed was published as Live v2 outside this command, so v2 is now this folder's base.
+        ",
+            "Error: You have no preview of acme on this business. Push one first with \`appbuilder app push\`.
+        ",
+          ],
+          "stdout": [],
+        }
+      `);
     });
   });
 });
