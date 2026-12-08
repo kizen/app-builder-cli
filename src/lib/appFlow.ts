@@ -253,6 +253,8 @@ export interface AppContext {
   stateKey: AppStateKey;
   state: AppStateLookup;
   promoted?: PromotedPreview;
+  /** A read failed while checking for a promoted preview: every state write refuses with it. */
+  promotionUnconfirmed?: AppFailure;
   previewGone?: GonePreview;
   notices: string[];
 }
@@ -309,12 +311,14 @@ export async function loadAppContext(
     );
   }
 
-  const promoted = await promotedPreviewOf(
+  const yourPreview = findYourPreview(app, credentials.userId);
+  const check = await promotedPreviewOf(
     api,
     app,
     lookup.status === 'found' ? lookup.entry : undefined,
+    yourPreview === null ? null : credentials.userId,
   );
-  const yourPreview = findYourPreview(app, credentials.userId);
+  const promoted = check.status === 'promoted' ? check.promoted : undefined;
   const adopted = lookup.status === 'found' ? adoptPromoted(lookup.entry, promoted) : undefined;
   const previewGone: GonePreview | undefined =
     app !== null &&
@@ -341,6 +345,7 @@ export async function loadAppContext(
     stateKey,
     state,
     ...(promoted === undefined ? {} : { promoted }),
+    ...(check.status === 'unconfirmed' ? { promotionUnconfirmed: check.failure } : {}),
     ...(previewGone === undefined ? {} : { previewGone }),
     notices,
   });
@@ -363,11 +368,23 @@ function dropGonePreview(entry: AppStateEntry, gone: GonePreview | undefined): A
 export const PROMOTED_PREVIEW_NOTICE = (version: string): string =>
   `The preview this folder pushed was published as Live v${version} outside this command, so v${version} is now this folder's base.`;
 
+export const PROMOTION_UNCONFIRMED_MESSAGE = (cause: string): string =>
+  `Couldn't check whether the preview this folder pushed was published, so nothing was changed. Run the command again. (${cause})`;
+
+type PromotionCheck =
+  | { status: 'promoted'; promoted: PromotedPreview }
+  | { status: 'none' }
+  | { status: 'unconfirmed'; failure: AppFailure };
+
+const NOT_PROMOTED: PromotionCheck = { status: 'none' };
+
+/** `previewOwner` is the caller when their preview is listed, else null. */
 async function promotedPreviewOf(
   api: BusinessAppsApi,
   app: BusinessAppRow | null,
   entry: AppStateEntry | undefined,
-): Promise<PromotedPreview | undefined> {
+  previewOwner: string | null,
+): Promise<PromotionCheck> {
   const live = app?.live_version ?? null;
   const pushed = entry?.previewSourcePackageId;
   const folder = entry?.folderBaseLiveVersion;
@@ -378,27 +395,89 @@ async function promotedPreviewOf(
     pushed === undefined ||
     entry?.previewRestoredFrom !== undefined ||
     folder === undefined ||
-    sameVersion(folder, live)
+    sameVersion(folder, live) ||
+    (previewOwner !== null && (await previewHolds(api, app, previewOwner, pushed)))
   ) {
-    return undefined;
+    return NOT_PROMOTED;
   }
 
   try {
-    const found = await api.getVersion(app.api_name, live);
+    const version = await releaseBuiltFrom(api, app, pushed, folder, live);
 
-    if (found.source_filesystem_package !== pushed) {
-      return undefined;
+    if (version === undefined) {
+      return NOT_PROMOTED;
     }
 
     const lineage = readSourceLineage(await api.downloadFile(pushed));
 
     return lineage !== null &&
       lineage.baseSourcePackageId === (entry?.folderBaseSourcePackageId ?? null)
-      ? { version: live, sourceId: pushed }
-      : undefined;
-  } catch {
-    return undefined;
+      ? { status: 'promoted', promoted: { version, sourceId: pushed } }
+      : NOT_PROMOTED;
+  } catch (error) {
+    if (isNotFound(error)) {
+      return NOT_PROMOTED;
+    }
+
+    const cause = appFailure(error);
+
+    return {
+      status: 'unconfirmed',
+      failure: { ...cause, message: PROMOTION_UNCONFIRMED_MESSAGE(cause.message) },
+    };
   }
+}
+
+/** Promote deletes the owner's preview, so a preview still holding the package was never promoted. */
+async function previewHolds(
+  api: BusinessAppsApi,
+  app: BusinessAppRow,
+  owner: string,
+  sourceId: string,
+): Promise<boolean> {
+  try {
+    return (await api.getPreview(app.api_name, owner)).source_filesystem_package === sourceId;
+  } catch {
+    return false;
+  }
+}
+
+/** Newest first, every release after the folder's base up to Live; stops at the first match. */
+async function releaseBuiltFrom(
+  api: BusinessAppsApi,
+  app: BusinessAppRow,
+  sourceId: string,
+  folder: string | null,
+  live: string,
+): Promise<string | undefined> {
+  const released = releasedVersionsOf(app).filter(
+    (version) =>
+      compareVersions(version, live) <= 0 &&
+      (folder === null || compareVersions(version, folder) > 0),
+  );
+  const candidates = released.some((version) => sameVersion(version, live))
+    ? released
+    : [live, ...released];
+
+  for (const version of candidates) {
+    let found: BusinessAppDefinition;
+
+    try {
+      found = await api.getVersion(app.api_name, version);
+    } catch (error) {
+      if (isNotFound(error)) {
+        continue;
+      }
+
+      throw error;
+    }
+
+    if (found.source_filesystem_package === sourceId) {
+      return version;
+    }
+  }
+
+  return undefined;
 }
 
 function adoptPromoted(entry: AppStateEntry, promoted: PromotedPreview | undefined): AppStateEntry {
@@ -1301,6 +1380,10 @@ export async function planPush(
   options: { force?: boolean } & ResolveFolderBaseOptions,
   deps: AppDeps,
 ): Promise<AppStep<AppPushPlan>> {
+  if (context.promotionUnconfirmed !== undefined) {
+    return context.promotionUnconfirmed;
+  }
+
   const conflictMarkers = await filesWithConflictMarkers(stateEntryOf(context), deps);
 
   if (conflictMarkers.length > 0 && options.force !== true) {
@@ -1772,6 +1855,10 @@ export async function planPublish(
   options: { force?: boolean; expectPreview?: string },
   deps: AppDeps,
 ): Promise<AppStep<AppPublishPlan>> {
+  if (context.promotionUnconfirmed !== undefined) {
+    return context.promotionUnconfirmed;
+  }
+
   const { app, api, credentials } = context;
   const force = options.force === true;
 
@@ -2114,6 +2201,10 @@ export async function planAppMerge(
   options: AppMergeOptions,
   deps: AppDeps,
 ): Promise<AppStep<AppMergePlan>> {
+  if (context.promotionUnconfirmed !== undefined) {
+    return context.promotionUnconfirmed;
+  }
+
   const target = withApp(context);
 
   if (target === null) {
@@ -2479,6 +2570,10 @@ export async function planRollback(
   versionArg: string,
   deps: AppDeps,
 ): Promise<AppStep<AppRollbackPlan>> {
+  if (context.promotionUnconfirmed !== undefined) {
+    return context.promotionUnconfirmed;
+  }
+
   const parsed = parseVersionArg(versionArg);
 
   if (!parsed.ok) {
@@ -2996,6 +3091,10 @@ export function planPreviewDelete(
   }
 
   const yours = ownerId === credentials.userId;
+
+  if (yours && context.promotionUnconfirmed !== undefined) {
+    return context.promotionUnconfirmed;
+  }
 
   if (app === null) {
     return failure(
