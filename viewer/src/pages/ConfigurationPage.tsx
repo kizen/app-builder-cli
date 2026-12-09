@@ -32,6 +32,7 @@ import { usePlanEntitlements } from '../lib/planEntitlementsStorage.js';
 import { Modal } from '../components/Modal.js';
 import { ToastProvider, useToastController } from '../ToastContext.js';
 import { PluginViewContent, usePluginView } from '../components/PluginViewContent.js';
+import { UnsupportedHostModals } from '../components/UnsupportedHostModals.js';
 import {
   loadConfig,
   saveConfig,
@@ -365,8 +366,9 @@ const SetupSurface: FC<SetupSurfaceProps> = ({
       showToast={showToast}
       clearToasts={clearToasts}
     >
-      {({ showPluginModal, derivedModalState, pluginApiName }) => (
+      {({ showPluginModal, derivedModalState, pluginApiName, ...hostModals }) => (
         <>
+          <UnsupportedHostModals {...hostModals} />
           {viewApiName === undefined ? (
             <SetupAssistantFormInner
               config={config}
