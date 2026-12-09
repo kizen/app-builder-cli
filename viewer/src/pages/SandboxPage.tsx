@@ -16,6 +16,7 @@ import { ServiceSection } from '../components/ServiceSection.js';
 import { CalendarSourceSection } from '../components/CalendarSourceSection.js';
 import { PluginBlockSection } from '../components/PluginBlockSection.js';
 import { Modal } from '../components/Modal.js';
+import { UnsupportedHostModals } from '../components/UnsupportedHostModals.js';
 import { useCriticalExceptionDialog } from '../hooks/useCriticalExceptionDialog.js';
 import { useCompleteSetup } from '../hooks/useCompleteSetup.js';
 import { usePluginConfig } from '../hooks/usePluginConfig.js';
@@ -491,8 +492,9 @@ const SandboxEngineHost: FC = () => {
       showToast={showToast}
       clearToasts={clearToasts}
     >
-      {({ showPluginModal, derivedModalState, pluginApiName }) => (
+      {({ showPluginModal, derivedModalState, pluginApiName, ...hostModals }) => (
         <>
+          <UnsupportedHostModals {...hostModals} />
           <SandboxPageInner
             browserRef={browserRef}
             routablePages={routablePages}
