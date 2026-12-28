@@ -51,15 +51,11 @@ export function extensionToLanguage(ext: string): string {
   return EXTENSION_LANGUAGE[ext.toLowerCase()] ?? 'plaintext';
 }
 
-export type ExecutionMode = 'local' | 'remote';
-
 interface CodeViewerProps {
   code: string;
   language?: string;
   onRun?: () => void;
   isRunning?: boolean;
-  executionMode?: ExecutionMode;
-  onModeChange?: (mode: ExecutionMode) => void;
 }
 
 export const CodeViewer: FC<CodeViewerProps> = ({
@@ -67,8 +63,6 @@ export const CodeViewer: FC<CodeViewerProps> = ({
   language = 'python',
   onRun,
   isRunning = false,
-  executionMode,
-  onModeChange,
 }) => {
   const highlightedLines = useMemo(
     () => hljs.highlight(code, { language }).value.split('\n'),
@@ -82,25 +76,6 @@ export const CodeViewer: FC<CodeViewerProps> = ({
           {language}
         </span>
         <div className="flex-1" />
-        {executionMode && onModeChange && (
-          <div className="flex overflow-hidden rounded border border-black/10 text-[11px] font-medium">
-            {(['local', 'remote'] as const).map((mode) => (
-              <button
-                key={mode}
-                onClick={() => {
-                  onModeChange(mode);
-                }}
-                className={`px-2.5 py-0.5 transition-colors ${
-                  executionMode === mode
-                    ? 'bg-neutral-700 text-white'
-                    : 'bg-white text-neutral-500 hover:bg-neutral-100'
-                }`}
-              >
-                {mode === 'local' ? 'Local' : 'Remote'}
-              </button>
-            ))}
-          </div>
-        )}
         {onRun && (
           <button
             onClick={onRun}

@@ -50,7 +50,8 @@ interface KizenRunResponse {
   duration_ms: number | null;
   values: Record<string, KizenEncodedValue> | null;
   logs: string[] | null;
-  http_requests: KizenHttpRequests | null;
+  // The backend sends `{}` when it has no network log.
+  http_requests: KizenHttpRequests | { requests?: never } | null;
   error: { error: string; detail: string } | null;
 }
 
@@ -74,8 +75,8 @@ function decodeOutputValues(
   return decoded;
 }
 
-function decodeHttpRequests(http: KizenHttpRequests | null): HttpRequests | undefined {
-  if (!http) {
+function decodeHttpRequests(http: KizenRunResponse['http_requests']): HttpRequests | undefined {
+  if (!http?.requests) {
     return undefined;
   }
 
@@ -100,6 +101,18 @@ function decodeHttpRequests(http: KizenHttpRequests | null): HttpRequests | unde
   };
 }
 
+// A failed run is a 400 with the same body as a 200. Other 400s (e.g. request
+// validation) have a different shape and return undefined.
+function parseFailedRun(text: string): KizenRunResponse | undefined {
+  try {
+    const data = JSON.parse(text) as { error?: { error?: unknown } | null } | null;
+
+    return typeof data?.error?.error === 'string' ? (data as KizenRunResponse) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function executeRemoteStep(
   request: ReturnType<typeof useApi>,
   params: RemoteExecuteParams,
@@ -107,8 +120,8 @@ export async function executeRemoteStep(
   const start = Date.now();
 
   // A missing runtime falls back to the default; a present-but-unsupported one
-  // is a config error and hard-fails (mirroring local execution) rather than
-  // being silently coerced and run on a different interpreter than declared.
+  // is a config error and hard-fails rather than being silently coerced and run
+  // on a different interpreter than declared.
   const runtime = params.scriptRuntime || DEFAULT_RUNTIME;
 
   if (!isSupportedRuntime(runtime)) {
@@ -116,13 +129,10 @@ export async function executeRemoteStep(
       success: false,
       outputValues: {},
       logs: [],
-      stdout: '',
-      stderr: '',
       error:
         `Unsupported runtime "${runtime}". Supported runtimes: ` +
         `${SUPPORTED_RUNTIMES.join(', ')}. Update the step's config.json "runtime" field ` +
         `(e.g. "python 3.13").`,
-      exitCode: 1,
       durationMs: Date.now() - start,
     };
   }
@@ -144,22 +154,27 @@ export async function executeRemoteStep(
 
     const durationMs = Date.now() - start;
 
-    if (!response.ok) {
-      const text = await response.text();
+    let data: KizenRunResponse;
 
-      return {
-        success: false,
-        outputValues: {},
-        logs: [],
-        stdout: '',
-        stderr: '',
-        error: `Remote runner returned ${String(response.status)}: ${text}`,
-        exitCode: 1,
-        durationMs,
-      };
+    if (response.ok) {
+      data = (await response.json()) as KizenRunResponse;
+    } else {
+      const text = await response.text();
+      const failedRun = response.status === 400 ? parseFailedRun(text) : undefined;
+
+      if (!failedRun) {
+        return {
+          success: false,
+          outputValues: {},
+          logs: [],
+          error: `Remote runner returned ${String(response.status)}: ${text}`,
+          durationMs,
+        };
+      }
+
+      data = failedRun;
     }
 
-    const data = (await response.json()) as KizenRunResponse;
     const hasError = data.error !== null;
 
     const httpRequests = decodeHttpRequests(data.http_requests);
@@ -168,10 +183,8 @@ export async function executeRemoteStep(
       success: !hasError,
       outputValues: decodeOutputValues(data.values),
       logs: data.logs ?? [],
-      stdout: '',
-      stderr: '',
-      exitCode: hasError ? 1 : 0,
-      durationMs: data.duration_ms ?? durationMs,
+      // A failed run's duration_ms is in seconds (or 0), so use the measured time.
+      durationMs: response.ok ? (data.duration_ms ?? durationMs) : durationMs,
       ...(httpRequests && { httpRequests }),
     };
 
@@ -187,10 +200,7 @@ export async function executeRemoteStep(
       success: false,
       outputValues: {},
       logs: [],
-      stdout: '',
-      stderr: '',
       error: `Remote execution failed: ${err instanceof Error ? err.message : String(err)}`,
-      exitCode: 1,
       durationMs: Date.now() - start,
     };
   }

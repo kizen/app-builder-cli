@@ -151,17 +151,9 @@ export const Dialog: FC<DialogProps> = ({
   );
 };
 
-export type DialogStatusDot = 'red' | 'green' | 'blue-pulse';
-
-const DOT_CLASS: Record<DialogStatusDot, string> = {
-  red: 'bg-red-500',
-  green: 'bg-green-500',
-  'blue-pulse': 'bg-blue-500 animate-pulse',
-};
-
 interface DialogHeaderProps {
   title: string;
-  statusDot?: DialogStatusDot | undefined;
+  statusDot?: 'red' | undefined;
   onClose?: (() => void) | undefined;
 }
 
@@ -177,7 +169,7 @@ export const DialogHeader: FC<DialogHeaderProps> = ({ title, statusDot, onClose 
 
   return (
     <div className={`${layoutClass} border-b border-black/8 px-5 py-3`}>
-      {hasLeftIndicator && <span className={`h-2 w-2 rounded-full ${DOT_CLASS[statusDot]}`} />}
+      {hasLeftIndicator && <span className="h-2 w-2 rounded-full bg-red-500" />}
       <span className="text-[13px] font-semibold text-neutral-900">{title}</span>
       {hasRightControl && (
         <button

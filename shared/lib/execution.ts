@@ -22,10 +22,7 @@ export interface ExecutionResult {
   success: boolean;
   outputValues: Record<string, unknown>;
   logs: string[];
-  stdout: string;
-  stderr: string;
   error?: string;
-  exitCode: number;
   durationMs: number;
   httpRequests?: HttpRequests;
 }
@@ -73,43 +70,6 @@ export function buildStepInputs(
         ? toListStepInputValue(rawValues[parameter.name])
         : toStepInputValue(rawValues[parameter.name]),
     ]),
-  );
-}
-
-function coerceStepInputValue(value: unknown): StepInputValue {
-  if (value === null || value === undefined) {
-    return null;
-  }
-
-  if (typeof value === 'string') {
-    return toStepInputValue(value);
-  }
-
-  if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
-    return String(value);
-  }
-
-  if (typeof value === 'function' || typeof value === 'symbol') {
-    return null;
-  }
-
-  // A list input arrives as an array of strings and reaches the script as a list.
-  if (Array.isArray(value) && value.every((item): item is string => typeof item === 'string')) {
-    return value;
-  }
-
-  return JSON.stringify(value);
-}
-
-export function normalizeStepInputs(
-  inputs: Record<string, unknown> | undefined,
-): Record<string, StepInputValue> {
-  if (!inputs) {
-    return {};
-  }
-
-  return Object.fromEntries(
-    Object.entries(inputs).map(([name, value]) => [name, coerceStepInputValue(value)]),
   );
 }
 

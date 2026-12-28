@@ -16,7 +16,6 @@ import { businessPluginAppsQueryOptions } from './businessPluginAppsQuery.js';
 import type { BusinessPluginApp } from './businessPluginAppsQuery.js';
 import { useDevReload } from './useDevReload.js';
 import { SidebarContext } from './SidebarContext.js';
-import { VenvInstallDialog } from './components/VenvInstallDialog.js';
 import { AppSelector } from './components/AppSelector.js';
 import { NavTabs } from './components/NavTabs.js';
 import { Dialog, DialogHeader } from './components/Dialog.js';
@@ -107,8 +106,6 @@ export const App: FC = () => {
     clearConsoleLogs,
     serverCredentials,
     serverActiveProfile,
-    venvInstall,
-    dismissVenvInstall,
   } = useDevReload();
 
   const [sidebarOpen, setSidebarOpen] = useState(
@@ -552,7 +549,6 @@ export const App: FC = () => {
                 </ErrorBoundary>
               )}
             </div>
-            <VenvInstallDialog state={venvInstall} onDismiss={dismissVenvInstall} />
             <Dialog
               open={showPublishRequiredDialog}
               size="md"

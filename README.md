@@ -6,15 +6,15 @@ A local development environment for [Kizen](https://www.kizen.com) plugin apps.
 
 ## Requirements
 
-| Requirement               | Version            | Why                                                                                                                                                                                                                                                                                                                                      |
-| ------------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Node.js                   | `>=20`             | Enforced by `engines` in `package.json`.                                                                                                                                                                                                                                                                                                 |
-| Google Chrome or Chromium | any recent release | The viewer is launched via [`chrome-launcher`](https://github.com/GoogleChrome/chrome-launcher) against a locally installed browser. No browser is bundled.                                                                                                                                                                              |
-| Python                    | 3.12 or newer      | Only needed to run code steps locally and for `appbuilder admin`. For code steps, the dev server builds a virtualenv with the interpreter the step's runtime asks for (`python-3-12` / `python-3-13`), matching the runtime images the hosted Kizen code-runner ships. `appbuilder admin` uses the newest Python 3.12 or newer it finds. |
+| Requirement               | Version            | Why                                                                                                                                                         |
+| ------------------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Node.js                   | `>=20`             | Enforced by `engines` in `package.json`.                                                                                                                    |
+| Google Chrome or Chromium | any recent release | The viewer is launched via [`chrome-launcher`](https://github.com/GoogleChrome/chrome-launcher) against a locally installed browser. No browser is bundled. |
+| Python                    | 3.12 or newer      | Only needed for `appbuilder admin`, which uses the newest Python 3.12 or newer it finds.                                                                    |
 
 `chrome-launcher` auto-discovers an installed Chrome/Chromium; if yours lives somewhere unusual, set `CHROME_PATH` to the executable and it will be preferred.
 
-Python is resolved lazily — the CLI only looks for an interpreter the first time a plugin actually runs a code step, or the first time you run `appbuilder admin`, so you can build UI-only plugins without it.
+The CLI only looks for Python the first time you run `appbuilder admin`. Code steps run on Kizen's hosted code runner, so they need [credentials](#2-set-up-credentials) but no local Python.
 
 ## Installation
 
@@ -1204,7 +1204,6 @@ Prod follows the same order minus step 3: `PLUGIN_WIZARD_URL`, then **`PLUGIN_WI
 | `pushes.json` | The remembered `block push` targets: one dashlet per environment, business, plugin and block.                                                                                         |
 | `apps.json`   | What `appbuilder app` knows about this folder: the release its source is based on, and the preview it last saved. Your preview's base is on the server, in its source. Don't edit it. |
 | `.chrome/`    | The dedicated Chromium user-data directory for the viewer — cookies and session state included.                                                                                       |
-| `venv/`       | The Python virtualenv used to execute code steps locally. Rebuilt when its interpreter is too old for the bundled requirements.                                                       |
 
 ### Navigation context
 

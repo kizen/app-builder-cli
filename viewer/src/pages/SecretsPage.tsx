@@ -21,8 +21,7 @@ import {
   type EncryptionTargetSetting,
 } from '../lib/encryptionTarget.js';
 
-// Where the encryption runs, mirroring the `encrypt` CLI's --remote flag and the
-// code step runner's Local/Remote toggle:
+// Where the encryption runs, mirroring the `encrypt` CLI's --remote flag:
 //   - 'local'  → the dev server encrypts in-process (/api/local/encrypt) using the
 //                public key fetched below.
 //   - 'remote' → the plugin-wizard's /encrypt endpoint does the crypto with the
@@ -81,7 +80,7 @@ export const SecretsPage: FC = () => {
   const [encryptionSettingLoaded, setEncryptionSettingLoaded] = useState(false);
 
   // Local (in-process) vs remote (plugin-wizard API) encryption. Persisted across
-  // sessions like the code step runner's mode toggle.
+  // sessions.
   const [encryptionMode, setEncryptionMode] = useLocalStorage<EncryptionMode>(
     'kizen-encryption-mode',
     'local',

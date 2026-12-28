@@ -1,12 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { findKizenPython } from './kizenVenv.js';
-import {
-  CODE_STEP_MIN_PYTHON,
-  findCodeStepPython,
-  findPython,
-  probePython,
-} from './pythonProbe.js';
+import { findPython, probePython } from './pythonProbe.js';
 
 /** What each fake binary prints for its version; a missing key is a binary that isn't installed. */
 const hooks = vi.hoisted(() => ({
@@ -56,43 +51,11 @@ describe('probePython', () => {
   });
 });
 
-describe('findCodeStepPython (pythonExecutor, unchanged)', () => {
-  it('keeps the 3.10 minimum', () => {
-    expect(CODE_STEP_MIN_PYTHON).toStrictEqual([3, 10]);
-  });
-
-  it('prefers the runtime binary and stops there without probing python3', async () => {
-    hooks.versions = { 'python3.13': '3.13', python3: '3.12' };
-
-    await expect(findCodeStepPython('python-3-13')).resolves.toBe('python3.13');
-    expect(hooks.spawned.map(([bin]) => bin)).toStrictEqual(['python3.13']);
-  });
-
-  it('falls back to python3, and probes only python3 for a runtime without a version', async () => {
-    hooks.versions = { python3: '3.10' };
-
-    await expect(findCodeStepPython('python-3-12')).resolves.toBe('python3');
-    await expect(findCodeStepPython('python')).resolves.toBe('python3');
-    expect(hooks.spawned.map(([bin]) => bin)).toStrictEqual(['python3.12', 'python3', 'python3']);
-  });
-
-  it('throws the same error text as before the extraction', async () => {
-    hooks.versions = { python3: '3.9' };
-
-    await expect(findCodeStepPython('python-3-13')).rejects.toThrow(
-      'No Python >= 3.10 found for runtime "python-3-13". The local runner needs Python 3.10+ ' +
-        'to install the bundled packages (e.g. psycopg 3.3), matching the remote code-runner ' +
-        '(3.12 / 3.13). Tried python3.13: not found, python3: 3.9 (too old). ' +
-        'Install Python 3.12 or 3.13 and retry.',
-    );
-  });
-});
-
 describe('findPython', () => {
-  it('keeps the earlier candidate on a tie when preferring the newest', async () => {
+  it('keeps the earlier candidate on a tie', async () => {
     hooks.versions = { a: '3.13', b: '3.13' };
 
-    await expect(findPython(['a', 'b'], [3, 12], 'newest')).resolves.toStrictEqual({
+    await expect(findPython(['a', 'b'], [3, 12])).resolves.toStrictEqual({
       found: { bin: 'a', version: [3, 13] },
       tried: [],
     });
@@ -119,6 +82,12 @@ describe('findKizenPython', () => {
       'python3.12',
       'python3',
     ]);
+  });
+
+  it('accepts exactly the minimum version', async () => {
+    hooks.versions = { python3: '3.12' };
+
+    await expect(findKizenPython()).resolves.toStrictEqual({ bin: 'python3', version: [3, 12] });
   });
 
   it('rejects Python 3.11 as too old and names every candidate it tried', async () => {

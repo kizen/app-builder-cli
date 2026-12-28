@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { Credentials } from './CredentialsContext.js';
 import {
@@ -11,20 +11,6 @@ import {
 export type { ProxyLogEntry } from '@shared/lib/proxy.js';
 import { type ProxyLogEntry } from '@shared/lib/proxy.js';
 
-export interface VenvInstallLogLine {
-  line: string;
-  stream: 'stdout' | 'stderr';
-}
-
-export type VenvInstallStatus = 'idle' | 'installing' | 'complete' | 'error';
-
-export interface VenvInstallState {
-  status: VenvInstallStatus;
-  visible: boolean;
-  logs: VenvInstallLogLine[];
-  error: string | null;
-}
-
 type ServerMessage =
   | { type: 'rebuild' }
   | { type: 'log'; message: string }
@@ -33,17 +19,7 @@ type ServerMessage =
       type: 'credentials-updated';
       credentials: Partial<Credentials> | null;
       activeProfile?: string | null;
-    }
-  | { type: 'venv-install-start' }
-  | { type: 'venv-install-log'; line: string; stream: 'stdout' | 'stderr' }
-  | { type: 'venv-install-complete' }
-  | { type: 'venv-install-error'; message: string };
-
-// Warm restarts (pip reports "Requirement already satisfied" for every package)
-// typically finish in ~1–2 s. Delay the popup long enough to avoid flashing it
-// in that case; real installs take 15 s+ so the extra 2 s is imperceptible.
-const VENV_VISIBILITY_DELAY_MS = 2000;
-const VENV_AUTO_DISMISS_MS = 1000;
+    };
 
 const INITIAL_BACKOFF_MS = 1000;
 const MAX_BACKOFF_MS = 10_000;
@@ -59,8 +35,6 @@ export function useDevReload(): {
   clearConsoleLogs: () => void;
   serverCredentials: Partial<Credentials> | null;
   serverActiveProfile: string | null;
-  venvInstall: VenvInstallState;
-  dismissVenvInstall: () => void;
 } {
   const queryClient = useQueryClient();
   const [buildLogs, setBuildLogs] = useState<string[]>([]);
@@ -68,31 +42,6 @@ export function useDevReload(): {
   const consoleLogs = useSyncExternalStore(subscribeConsole, getConsoleLogs);
   const [serverCredentials, setServerCredentials] = useState<Partial<Credentials> | null>(null);
   const [serverActiveProfile, setServerActiveProfile] = useState<string | null>(null);
-  const [venvInstall, setVenvInstall] = useState<VenvInstallState>({
-    status: 'idle',
-    visible: false,
-    logs: [],
-    error: null,
-  });
-  const showTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const clearVenvTimers = useCallback((): void => {
-    if (showTimerRef.current !== null) {
-      clearTimeout(showTimerRef.current);
-      showTimerRef.current = null;
-    }
-
-    if (dismissTimerRef.current !== null) {
-      clearTimeout(dismissTimerRef.current);
-      dismissTimerRef.current = null;
-    }
-  }, []);
-
-  const dismissVenvInstall = useCallback((): void => {
-    clearVenvTimers();
-    setVenvInstall({ status: 'idle', visible: false, logs: [], error: null });
-  }, [clearVenvTimers]);
 
   useEffect(() => {
     let ws: WebSocket | null = null;
@@ -122,51 +71,6 @@ export function useDevReload(): {
         };
 
         setProxyLogs((prev) => [...prev, entry].slice(-LOG_BUFFER_LIMIT));
-      } else if (msg.type === 'venv-install-start') {
-        clearVenvTimers();
-        setVenvInstall({ status: 'installing', visible: false, logs: [], error: null });
-
-        showTimerRef.current = setTimeout(() => {
-          showTimerRef.current = null;
-          setVenvInstall((prev) =>
-            prev.status === 'installing' ? { ...prev, visible: true } : prev,
-          );
-        }, VENV_VISIBILITY_DELAY_MS);
-      } else if (msg.type === 'venv-install-log') {
-        setVenvInstall((prev) => ({
-          ...prev,
-          logs: [...prev.logs, { line: msg.line, stream: msg.stream }].slice(-LOG_BUFFER_LIMIT),
-        }));
-      } else if (msg.type === 'venv-install-complete') {
-        if (showTimerRef.current !== null) {
-          clearTimeout(showTimerRef.current);
-          showTimerRef.current = null;
-        }
-
-        setVenvInstall((prev) => {
-          if (!prev.visible) {
-            return { status: 'idle', visible: false, logs: [], error: null };
-          }
-
-          return { ...prev, status: 'complete' };
-        });
-
-        dismissTimerRef.current = setTimeout(() => {
-          dismissTimerRef.current = null;
-          setVenvInstall({ status: 'idle', visible: false, logs: [], error: null });
-        }, VENV_AUTO_DISMISS_MS);
-      } else if (msg.type === 'venv-install-error') {
-        if (showTimerRef.current !== null) {
-          clearTimeout(showTimerRef.current);
-          showTimerRef.current = null;
-        }
-
-        setVenvInstall((prev) => ({
-          status: 'error',
-          visible: true,
-          logs: prev.logs,
-          error: msg.message,
-        }));
       } else {
         setServerCredentials(msg.credentials);
         setServerActiveProfile(msg.activeProfile ?? null);
@@ -257,15 +161,13 @@ export function useDevReload(): {
         reconnectTimer = null;
       }
 
-      clearVenvTimers();
-
       window.removeEventListener('online', reconnectNow);
       document.removeEventListener('visibilitychange', onVisibilityChange);
 
       ws?.close();
       ws = null;
     };
-  }, [queryClient, clearVenvTimers]);
+  }, [queryClient]);
 
   const clearConsoleLogs = (): void => {
     clearConsoleBuffer();
@@ -278,7 +180,5 @@ export function useDevReload(): {
     clearConsoleLogs,
     serverCredentials,
     serverActiveProfile,
-    venvInstall,
-    dismissVenvInstall,
   };
 }
