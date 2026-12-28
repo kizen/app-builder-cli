@@ -6,7 +6,7 @@ import { faPlay, faSpinner } from '@fortawesome/free-solid-svg-icons';
 import { useApi } from '../api.js';
 import { bundleQueryOptions } from '../bundleQuery.js';
 import { Card } from '../components/Card.js';
-import { CodeViewer, type ExecutionMode } from '../components/CodeViewer.js';
+import { CodeViewer } from '../components/CodeViewer.js';
 import { ExecutionResultPanel, type ExecutionResult } from '../components/ExecutionResultPanel.js';
 import { useLocalStorage } from '../hooks/useLocalStorage.js';
 import { executeRemoteStep } from '../remoteRunner.js';
@@ -32,14 +32,6 @@ export const CodeStepsPage: FC = () => {
 
   const inputsKey = `kizen-step-inputs:${apiName ?? ''}:${stepApiName ?? ''}`;
   const [inputValues, setInputValues] = useLocalStorage<Record<string, string>>(inputsKey, {});
-
-  const secretsKey = `kizen-step-secrets:${apiName ?? ''}:${stepApiName ?? ''}`;
-  const [secretValues, setSecretValues] = useLocalStorage<Record<string, string>>(secretsKey, {});
-
-  const [executionMode, setExecutionMode] = useLocalStorage<ExecutionMode>(
-    'kizen-code-runner-mode',
-    'local',
-  );
 
   const app = useMemo(
     () => bundle?.find((a) => a.api_name === apiName) as DeployablePlugin | undefined,
@@ -119,33 +111,14 @@ export const CodeStepsPage: FC = () => {
     try {
       const definedInputs = buildStepInputs(selectedStep.inputs, inputValues);
 
-      let data: ExecutionResult;
-
-      if (executionMode === 'remote') {
-        data = await executeRemoteStep(request, {
-          script: selectedStep.script,
-          scriptRuntime: selectedStep.script_runtime,
-          inputs: definedInputs,
-          inputParameters: selectedStep.inputs,
-          outputParameters: selectedStep.outputs,
-          secretNames: selectedStep.secrets.map((s) => `${apiName ?? ''}__${s}`),
-        });
-      } else {
-        const res = await fetch('/api/execute-step', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            script: selectedStep.script,
-            scriptRuntime: selectedStep.script_runtime,
-            inputs: definedInputs,
-            secrets: Object.fromEntries(
-              selectedStep.secrets.map((s) => [`${apiName ?? ''}__${s}`, secretValues[s] ?? '']),
-            ),
-          }),
-        });
-
-        data = (await res.json()) as ExecutionResult;
-      }
+      const data = await executeRemoteStep(request, {
+        script: selectedStep.script,
+        scriptRuntime: selectedStep.script_runtime,
+        inputs: definedInputs,
+        inputParameters: selectedStep.inputs,
+        outputParameters: selectedStep.outputs,
+        secretNames: selectedStep.secrets.map((s) => `${apiName ?? ''}__${s}`),
+      });
 
       setResult(data);
     } catch (err) {
@@ -153,10 +126,7 @@ export const CodeStepsPage: FC = () => {
         success: false,
         outputValues: {},
         logs: [],
-        stdout: '',
-        stderr: '',
         error: err instanceof Error ? err.message : String(err),
-        exitCode: 1,
         durationMs: 0,
       });
     } finally {
@@ -288,29 +258,22 @@ export const CodeStepsPage: FC = () => {
           <div className="mb-3 text-[11px] font-semibold uppercase tracking-widest text-neutral-400">
             Secrets
           </div>
-          {executionMode === 'remote' && (
-            <p className="mb-3 rounded border border-blue-100 bg-blue-50 px-2.5 py-1.5 text-[12px] text-blue-700">
-              Remote runner uses secrets from your business context.
-            </p>
-          )}
           {selectedStep.secrets.length > 0 ? (
-            <div className="space-y-3">
-              {selectedStep.secrets.map((secret) => (
-                <div key={secret}>
-                  <label className="mb-1 block text-[12px] text-neutral-700">{secret}</label>
-                  <input
-                    type="password"
-                    value={secretValues[secret] ?? ''}
-                    onChange={(e) => {
-                      setSecretValues({ ...secretValues, [secret]: e.target.value });
-                    }}
-                    placeholder={secret}
-                    disabled={executionMode === 'remote'}
-                    className="w-full rounded border border-black/10 bg-white px-2.5 py-1.5 font-mono text-[13px] text-neutral-800 placeholder:text-neutral-300 focus:border-blue-300 focus:outline-none disabled:cursor-not-allowed disabled:bg-neutral-50 disabled:text-neutral-400"
-                  />
-                </div>
-              ))}
-            </div>
+            <>
+              <p className="mb-3 rounded border border-blue-100 bg-blue-50 px-2.5 py-1.5 text-[12px] text-blue-700">
+                Secrets come from your business context.
+              </p>
+              <div className="space-y-2">
+                {selectedStep.secrets.map((secret) => (
+                  <div
+                    key={secret}
+                    className="rounded border border-black/5 bg-neutral-50 px-2.5 py-1.5 text-[13px] text-neutral-700"
+                  >
+                    {secret}
+                  </div>
+                ))}
+              </div>
+            </>
           ) : (
             <p className="m-0 text-[12px] text-neutral-400">None defined.</p>
           )}
@@ -322,8 +285,6 @@ export const CodeStepsPage: FC = () => {
         language="python"
         onRun={() => void handleRun()}
         isRunning={isRunning}
-        executionMode={executionMode}
-        onModeChange={setExecutionMode}
       />
 
       <div className="sticky bottom-0 z-10 max-h-[60vh] overflow-y-auto rounded-lg shadow-[0_-8px_24px_-12px_rgba(0,0,0,0.18)]">

@@ -41,9 +41,6 @@ export const ExecutionResultPanel: FC<{ result: ExecutionResult }> = ({ result }
           {result.success ? 'Success' : 'Error'}
         </span>
         <span className="text-[11px] text-neutral-400">{String(result.durationMs)}ms</span>
-        {result.exitCode !== 0 && (
-          <span className="text-[11px] text-neutral-400">exit code {String(result.exitCode)}</span>
-        )}
         <button
           onClick={(e) => {
             let el: HTMLElement | null = e.currentTarget;
@@ -98,22 +95,6 @@ export const ExecutionResultPanel: FC<{ result: ExecutionResult }> = ({ result }
               </div>
             ))}
           </div>
-        </CollapsibleSection>
-      )}
-
-      {result.stdout && (
-        <CollapsibleSection title="Stdout">
-          <pre className="overflow-auto rounded bg-neutral-50 p-3 font-mono text-[12px] text-neutral-700">
-            {result.stdout}
-          </pre>
-        </CollapsibleSection>
-      )}
-
-      {result.stderr && (
-        <CollapsibleSection title="Stderr">
-          <pre className="overflow-auto rounded bg-neutral-50 p-3 font-mono text-[12px] text-neutral-700">
-            {result.stderr}
-          </pre>
         </CollapsibleSection>
       )}
 

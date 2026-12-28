@@ -20,18 +20,14 @@ import {
 import { loadConfig, saveConfig } from '../lib/config.js';
 import { readBundleApiNames } from '../lib/lastPath.js';
 import { resolveWizardBase } from '../lib/wizardUrl.js';
-import { executePythonStep } from './pythonExecutor.js';
 import { SKIP_DIRS } from '../lib/readFiles.js';
 import { TEXT_EXTENSIONS } from '../../shared/lib/fileExtensions.js';
-import { normalizeStepInputs } from '../../shared/lib/execution.js';
 import { isAppPath } from '../../shared/lib/lastPath.js';
 import {
   CRYPTO_ALG,
   CRYPTO_VERSION,
-  DEFAULT_AUTOMATION_RUNTIME,
   deserializeEnvelope,
   encrypt,
-  scriptRuntimeToApiName,
   serializeEnvelope,
 } from '@kizenapps/packager';
 
@@ -413,66 +409,6 @@ export function createRequestHandler(
 
           res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end('{"ok":true}');
-
-          return;
-        }
-
-        if (url === '/api/execute-step' && req.method === 'POST') {
-          const chunks: Buffer[] = [];
-
-          for await (const chunk of req) {
-            chunks.push(chunk as Buffer);
-          }
-
-          const body = JSON.parse(Buffer.concat(chunks).toString('utf-8') || '{}') as {
-            script?: string;
-            scriptRuntime?: string;
-            inputs?: Record<string, unknown>;
-            secrets?: Record<string, string>;
-            timeout?: number;
-          };
-
-          if (typeof body.script !== 'string') {
-            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-
-            res.end(JSON.stringify({ error: 'Missing required field: script' }));
-
-            return;
-          }
-
-          const stepParams: Parameters<typeof executePythonStep>[0] = {
-            script: body.script,
-            scriptRuntime: body.scriptRuntime ?? scriptRuntimeToApiName(DEFAULT_AUTOMATION_RUNTIME),
-            inputs: normalizeStepInputs(body.inputs),
-            secrets: body.secrets ?? {},
-            onInstallProgress: (event) => {
-              if (event.kind === 'start') {
-                broadcast({ type: 'venv-install-start' });
-              } else if (event.kind === 'log') {
-                broadcast({
-                  type: 'venv-install-log',
-                  line: event.line,
-                  stream: event.stream,
-                });
-              } else if (event.kind === 'complete') {
-                broadcast({ type: 'venv-install-complete' });
-              } else {
-                broadcast({ type: 'venv-install-error', message: event.message });
-              }
-            },
-          };
-
-          if (typeof body.timeout === 'number' && body.timeout > 0) {
-            // Cap at 5 minutes so a runaway request can't hang the Python
-            // runner indefinitely. Default (30s) still applies if omitted.
-            stepParams.timeout = Math.min(body.timeout, 5 * 60 * 1000);
-          }
-
-          const result = await executePythonStep(stepParams);
-
-          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-
-          res.end(JSON.stringify(result));
 
           return;
         }

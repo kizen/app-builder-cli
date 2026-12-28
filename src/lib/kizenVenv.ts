@@ -107,12 +107,7 @@ export interface KizenVenvDeps {
 export async function findKizenPython(
   probe?: (bin: string) => Promise<PythonVersion | null>,
 ): Promise<FoundPython> {
-  const { found, tried } = await findPython(
-    KIZEN_PYTHON_CANDIDATES,
-    KIZEN_MIN_PYTHON,
-    'newest',
-    probe,
-  );
+  const { found, tried } = await findPython(KIZEN_PYTHON_CANDIDATES, KIZEN_MIN_PYTHON, probe);
 
   if (found === undefined) {
     throw new Error(

@@ -4,7 +4,6 @@ import {
   encodeStepInputs,
   encodeStepOutputTypes,
   isListParameter,
-  normalizeStepInputs,
   type StepParameter,
   toListStepInputValue,
   toStepInputValue,
@@ -196,35 +195,5 @@ describe('encodeStepOutputTypes', () => {
 
   it('declares no output types when the step declares none', () => {
     expect(encodeStepOutputTypes([])).toBe(null);
-  });
-});
-
-describe('normalizeStepInputs', () => {
-  it('returns an empty map when the body carried no inputs', () => {
-    expect(normalizeStepInputs(undefined)).toEqual({});
-  });
-
-  it('converts a blank value posted by a non-viewer caller to null', () => {
-    expect(normalizeStepInputs({ header_row: '' })).toEqual({ header_row: null });
-    expect(normalizeStepInputs({ header_row: '  ' })).toEqual({ header_row: null });
-  });
-
-  it('passes null through', () => {
-    expect(normalizeStepInputs({ header_row: null })).toEqual({ header_row: null });
-  });
-
-  it('renders non-string scalars as text', () => {
-    expect(normalizeStepInputs({ n: 5, b: false })).toEqual({ n: '5', b: 'false' });
-  });
-
-  it('keeps a list of strings as a list so the script receives a Python list', () => {
-    expect(normalizeStepInputs({ issue_keys: ['KZN-1', 'KZN-2'] })).toEqual({
-      issue_keys: ['KZN-1', 'KZN-2'],
-    });
-  });
-
-  it('serializes objects and non-string arrays rather than stringifying them badly', () => {
-    expect(normalizeStepInputs({ rows: [1, 2] })).toEqual({ rows: '[1,2]' });
-    expect(normalizeStepInputs({ o: { a: 1 } })).toEqual({ o: '{"a":1}' });
   });
 });
